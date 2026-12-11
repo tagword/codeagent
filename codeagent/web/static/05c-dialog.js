@@ -12,7 +12,13 @@ async function initWebUiSessionsPanels() {
     const f = await r.json();
     if (!f.sessions_ui) return;
     webuiSessionsEnabled = true;
-    if (fs) fs.style.display = 'block';
+    // 注意：05b 里的 fs 是 initWebUiSessions 的**局部** const，这里不可见。
+    // 直接引用会抛 ReferenceError，被外层 catch(_) 吞掉 → 后面的按钮绑定整段跳过
+    // （历史 bug：新建项目按钮点了没反应）。必须自己取元素。
+    var fsEl = document.getElementById('fieldsetChatSessions');
+    if (fsEl) fsEl.style.display = 'block';
+    // 同理：sidebar 也是 05b 的局部变量，这里必须自己取。
+    var sidebar = document.getElementById('chatSidebar');
     if (sidebar) {
       var actMode = '';
       actMode = tryGetLS(STORAGE_KEYS.SESS_ACTIVITY_MODE, '');
@@ -43,7 +49,10 @@ async function initWebUiSessionsPanels() {
       var btnCancel = document.getElementById('btnNewProjectCancel');
       var btnClose = document.getElementById('btnNewProjectDialogClose');
       if (!dialog || !inpName) return;
-      _bindNewProjectDialogForm(btnConfirm, btnCancel, btnClose, inpName);
+      // 05d 的 _bindNewProjectDialogForm 是顶层函数，看不到本函数内的局部
+      // dialog / closeDialog / onSubmit，必须显式传入（历史 bug：漏传导致
+      // ReferenceError 被 catch 吞掉，点确定无反应）。
+      _bindNewProjectDialogForm(btnConfirm, btnCancel, btnClose, inpName, dialog, closeDialog, onSubmit);
       // 重置
       inpName.value = '';
       inpPath.value = '';
@@ -132,7 +141,10 @@ async function initWebUiSessionsPanels() {
         if (el) el.addEventListener('change', _updateProjectRemotePreview);
       });
     }
-  } catch (_) {}
+  } catch (e) {
+    // 不要静默吞掉：此处失败会导致「新建项目」按钮完全无响应，必须留痕。
+    console.error('[initWebUiSessionsPanels] 初始化失败：', e);
+  }
 }
 
 initWebUiSessionsPanels();

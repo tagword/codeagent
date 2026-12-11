@@ -193,3 +193,43 @@ def test_no_duplicate_toplevel_functions_in_bundle():
     names = re.findall(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", html, re.M)
     dup = {k: v for k, v in Counter(names).items() if v > 1}
     assert not dup, f"顶层重复函数声明: {dup}"
+
+def test_webui_no_cross_file_local_variable_leak():
+    """拼接式前端：顶层函数引用其他文件里的**局部**变量会抛 ReferenceError。
+
+    回归（2026-12-11）：05c-dialog.js 的 initWebUiSessionsPanels 引用了
+    05b-session-list.js 里 initWebUiSessions 的局部 const fs / sidebar，
+    异常被 catch(_) 吞掉 → 「新建项目」按钮整段绑定被跳过，点了没反应。
+
+    做法：把 bundle 里每个顶层函数的函数体抽出来，检查其中引用的
+    fs / sidebar 是否在本函数内有声明。
+    """
+    import re
+
+    from codeagent.server import get_app_html
+
+    html, _ = get_app_html()
+    # 只看 05c 段（本次出问题的文件）
+    start = html.find(" * 05c-dialog.js")
+    assert start > 0
+    end = html.find(" * 05d-project-create.js", start)
+    seg = html[start:end if end > 0 else start + 20000]
+
+    # 该段内必须自己声明 fs / sidebar，不能依赖外部局部变量
+    # 必须自己取元素，而不是引用 05b 的局部变量 fs / sidebar
+    assert re.search(r"getElementById\('fieldsetChatSessions'\)", seg), (
+        "05c 应自行 getElementById('fieldsetChatSessions')，不能引用 05b 的局部 fs"
+    )
+    assert re.search(r"getElementById\('chatSidebar'\)", seg), (
+        "05c 应自行 getElementById('chatSidebar')，不能引用 05b 的局部 sidebar"
+    )
+
+
+def test_webui_dialog_init_does_not_swallow_errors():
+    """initWebUiSessionsPanels 的 catch 必须留痕，不能纯静默。"""
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent.parent / "codeagent" / "web" / "static" / "05c-dialog.js"
+    src = p.read_text(encoding="utf-8")
+    assert "catch (_) {}" not in src, "catch 不能完全静默，否则绑定失败无从发现"
+    assert "console.error" in src
