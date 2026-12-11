@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.16 (2026-12-11)
+
+### 修复
+
+- **WebUI「+ 新建项目」按钮点击无反应**
+  - 现象：点击按钮无任何反应，控制台无报错
+  - 根因（三处跨文件局部变量泄漏叠加，全部被 `catch` 静默吞掉）：
+    1. `05c-dialog.js` 的 `initWebUiSessionsPanels` 引用 `05b-session-list.js` 里
+       `initWebUiSessions` 的局部 `const fs / sidebar` → `ReferenceError`，
+       被外层 `catch (_) {}` 吞掉 → 按钮绑定整段跳过
+    2. `05d-project-create.js` 的 `_updateProjectSourceFields` /
+       `_updateProjectRemotePreview` 定义在 `_bindNewProjectDialogForm` 内部，
+       但 `05c` 在绑定前就调用 → `ReferenceError`
+    3. `_bindNewProjectDialogForm` 引用 `dialog / closeDialog / onSubmit / inpPath`，
+       这些是 `05c` 的局部变量，跨函数不可见 → `ReferenceError`
+  - 修复：
+    - `05c`：自行 `getElementById` 取 `fieldsetChatSessions` / `chatSidebar`；
+      `catch (_) {}` 改为 `console.error` 留痕
+    - `05d`：`_updateProjectSourceFields` / `_updateProjectRemotePreview` /
+      `_applyPreset` / `_loadProjectDefaults` 提升为顶层函数；
+      `_bindNewProjectDialogForm` 对 `dialog / closeDialog / onSubmit / inpPath` 加兜底
+    - `05c` 调用 `_bindNewProjectDialogForm` 时显式传入 `dialog / closeDialog / onSubmit`
+  - 回归测试：`test_webui_no_cross_file_local_variable_leak`、
+    `test_webui_dialog_init_does_not_swallow_errors`
+
+- **WS 广播缺 `project_id`，导致跨项目会话事件串台/丢失**
+  - `run_chat_turn` 的所有 `broadcast_fn` 调用补 `project_id`
+  - cron 路径 `_cron_broadcast` 在 payload 缺 `project_id` 时回退到 job 的 `project_id`
+  - `a2a/streaming.py` 的 `_EventBridge.__call__` 增加可选第 4 参（签名兼容，
+    否则 `TypeError` 被 `suppress` 吞掉 → SSE 静默无输出）
+  - 回归测试：`test_event_bridge_accepts_project_id_kwarg`
+
 ## 1.2.15 (2026-12-06)
 
 ### Persona
