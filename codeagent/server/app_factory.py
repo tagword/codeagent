@@ -681,6 +681,7 @@ def create_app():
         api_file_serve,
     )
     from codeagent.server.tts_api import api_tts
+    from codeagent.server.audio_api import api_audio_transcribe
 
     routes = [
         Route("/", homepage),
@@ -727,6 +728,7 @@ def create_app():
         Route("/api/chat/stop", api_chat_stop, methods=["POST"]),
         Route("/api/chat/rollback", api_chat_rollback, methods=["POST"]),
         Route("/api/tts", api_tts, methods=["POST"]),
+        Route("/api/audio/transcribe", api_audio_transcribe, methods=["POST"]),
         # ── A2A 协议端点（agent 间通信标准；见 codeagent/server/a2a/）──
         Route("/.well-known/agent-card.json", a2a_agent_card, methods=["GET"]),
         Route("/a2a", a2a_jsonrpc, methods=["POST"]),
