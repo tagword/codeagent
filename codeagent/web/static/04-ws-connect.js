@@ -203,6 +203,9 @@ const WS_HANDLERS = {
   run_started: function (j) {
     if (j.session_id) setSessionRunning(j.session_id, true);
     if (webuiSessionsEnabled) refreshSessionList().catch(function() {});
+    if (j.session_id === sessionId) {
+      try { window.dispatchEvent(new CustomEvent('ca:run-started', { detail: { sessionId: j.session_id } })); } catch (_) {}
+    }
   },
   run_finished: function (j) {
     if (j.session_id) {
@@ -216,6 +219,13 @@ const WS_HANDLERS = {
       }
     }
     if (webuiSessionsEnabled) refreshSessionList().catch(function() {});
+    if (j.session_id === sessionId) {
+      try {
+        window.dispatchEvent(new CustomEvent('ca:run-finished', {
+          detail: { sessionId: j.session_id, cancelled: !!j.cancelled }
+        }));
+      } catch (_) {}
+    }
   },
   context_compact: handleWsContextCompact,
   context_usage:  handleWsContextUsage,

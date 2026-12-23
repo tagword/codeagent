@@ -224,6 +224,11 @@ async function submitChatMessage() {
 
     window._lastContextUsage = j.context || null;
     window._lastAccumulatedUsage = j.accumulated_usage || null;
+    try {
+      window.dispatchEvent(new CustomEvent('ca:run-finished', {
+        detail: { sessionId: replySid, cancelled: !!j.cancelled }
+      }));
+    } catch (_) {}
   } catch (e) {
     if (sessionId === requestSid) systemMsg('err', String(e));
   } finally {

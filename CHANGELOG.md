@@ -4,6 +4,18 @@
 
 ### 新增
 
+- **全双工语音对话（WebUI，免手 / 行驶场景）**
+  - 输入框 dock 新增「语音对话」按钮（`#duplexBtn`）：点一次进入连续对话，之后全程免手——
+    VAD 自动断句（尾静音 800ms）→ 火山一句话识别 → 自动发送 → 等回答完成 → MiniMax TTS 自动朗读 → 继续聆听
+  - 新模块 `codeagent/web/static/06e-voice-duplex.js` + `06e-voice-duplex.css`：自适应噪声底 + 前摇（避免吞字）+
+    单句超长自动切句（25s）；播放期保留前摇并做回声消除下的打断检测（用户说话即停播转入下一句）；
+    底部状态条显示 listening/capturing/transcribing/thinking/speaking + 「打断 / 结束」按钮
+  - 衔接：`04-ws-connect.js` 的 `run_finished`/`run_started` 与 `06-chat.js` 的同步 POST 返回都派发
+    `ca:run-finished` / `ca:run-started` 事件（按当前会话过滤），语音对话据此朗读最终回复；
+    自动续跑时停掉上段朗读回到思考态
+  - 复用既有 `/api/audio/transcribe`（火山）与 `/api/tts`（MiniMax，浏览器 speechSynthesis 兜底），无后端改动
+  - 测试：`tests/test_voice_duplex.js`（VAD 状态机 / 截断 / 状态文案 / 结构契约）
+
 - **长按输入框语音输入（WebUI，手机端免弹键盘）**
   - 未聚焦时按住输入框 ≥420ms 开始录音（不弹键盘），松开即识别并直接发送；短按仍唤起键盘
   - 浏览器端 WebAudio 采集 16k/16bit/单声道 PCM → `POST /api/audio/transcribe` → 火山引擎一句话识别（`bigmodel_nostream`）→ 文本回填
