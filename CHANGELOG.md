@@ -5,13 +5,14 @@
 ### 新增
 
 - **长按输入框语音输入（WebUI，手机端免弹键盘）**
-  - 未聚焦时按住输入框 ≥420ms 开始录音（不弹键盘），松开即识别并把文本插入光标处；短按仍唤起键盘
+  - 未聚焦时按住输入框 ≥420ms 开始录音（不弹键盘），松开即识别并直接发送；短按仍唤起键盘
   - 浏览器端 WebAudio 采集 16k/16bit/单声道 PCM → `POST /api/audio/transcribe` → 火山引擎一句话识别（`bigmodel_nostream`）→ 文本回填
   - 新增 `codeagent/core/volc_asr.py`（火山 v3 二进制协议 + 一次性识别），凭据读 `config/env`：`VOLC_ASR_API_KEY`（或 `VOLC_ASR_APPID`+`VOLC_ASR_ACCESS_KEY`）
   - `audio_api` 入参改为 `{audio_base64, sample_rate=16000, language=zh-CN}`；未配置凭据 503、识别失败 502、超长 413
   - 语音输入界面：输入框 dock 新增麦克风按钮（按住说话，可发现）；录音时居中浮层显示 12 段实时电平波形 + 计时 +
     提示（触屏「松开发送 · 上滑取消」/ 桌面「松开发送 · Esc 取消」），上滑进入红色取消态，识别中切进度条；
     按钮/浮层全部走主题 token，浅色深色一致；触屏占位符改为「输入消息，或按住麦克风说话」
+  - 长按语音仅限未激活输入框（键盘未弹出）：触屏点进输入框后键盘弹出，长按恢复为系统文本选择；识别完成直接发送消息
   - 测试：`tests/test_volc_asr.py`、`tests/test_audio_api.py`、`tests/test_voice_input.js`（含浮层辅助函数与结构契约）
 
 - **会话间消息（session_message）：让一个会话给另一个会话发消息并等它回复**

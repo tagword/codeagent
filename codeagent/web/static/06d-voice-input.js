@@ -1,8 +1,10 @@
 /* Hold-to-talk voice input.
    Two entry points: hold the dock mic button, or long-press the textarea (≥ VOICE_HOLD_MS).
+   Touch: long-press only works while the textarea is NOT focused (keyboard down);
+   once the user taps into the field the keyboard is up and long-press is normal text selection.
    Captures 16k/16bit mono PCM via WebAudio → POST /api/audio/transcribe
-   (火山一句话识别) → inserts the transcript at the caret.
-   Release to finish; slide up (touch) or Esc to cancel. */
+   (火山一句话识别) → release to send directly.
+   Slide up (touch) or Esc to cancel. */
 
 var VOICE_HOLD_MS = 420;
 var VOICE_MOVE_CANCEL_PX = 12;
@@ -82,6 +84,11 @@ function voiceLevelFromRms(rms) {
 
 function voiceShouldCancel(dy, threshold) {
   return threshold > 0 && dy <= -threshold;
+}
+
+function voiceHoldAllowed(isTouch, wasFocused) {
+  // 触屏且输入框已聚焦（键盘已弹出）时不触发长按录音——此时长按应交给系统做文本选择
+  return !(isTouch && wasFocused);
 }
 
 function voiceHintText(isTouch) {
@@ -311,6 +318,17 @@ function voicePlaceholder(isTouch) {
     transcribePcm(audioBase64);
   }
 
+  function voiceSendMessage() {
+    if (typeof submitChatMessage === 'function') {
+      try { submitChatMessage(); return true; } catch (_) {}
+    }
+    var btn = document.getElementById('send');
+    if (btn && typeof btn.click === 'function') {
+      try { btn.click(); return true; } catch (_) {}
+    }
+    return false;
+  }
+
   async function transcribePcm(audioBase64) {
     busy = true;
     setPanel('transcribing', '识别中…');
@@ -333,7 +351,12 @@ function voicePlaceholder(isTouch) {
         systemMsg('info', '没识别到语音内容');
         return;
       }
+      if (document.activeElement !== msg) {
+        // 未聚焦时 caret 可能停在旧位置，先移到末尾再插入
+        try { msg.selectionStart = msg.selectionEnd = (msg.value || '').length; } catch (_) {}
+      }
       voiceInsertTranscript(msg, text);
+      voiceSendMessage();
     } catch (err) {
       systemMsg('err', '语音识别失败：' + ((err && err.message) || err));
     } finally {
@@ -438,6 +461,7 @@ function voicePlaceholder(isTouch) {
     pressStart = { x: e.clientX, y: e.clientY };
     pressPointerId = e.pointerId;
     pressMeta = { isTouch: isTouch, wasFocused: wasFocused };
+    if (!voiceHoldAllowed(isTouch, wasFocused)) return;
     holdTimer = setTimeout(function() {
       holdTimer = null;
       longPressFired = true;

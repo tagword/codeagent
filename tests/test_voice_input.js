@@ -7,6 +7,8 @@
  *  P3: voiceInsertTranscript —— 光标处插入、自动补空格、替换选区、触发 input 事件
  *  P4: 录音浮层辅助 —— 时长格式、电平映射、上滑取消判定、提示文案、触屏占位符
  *  P5: 结构契约 —— body.html 有麦克风按钮、CSS 有浮层/按钮态样式
+ *  P6: 聚焦态（键盘已弹出）禁止长按语音
+ *  P7: 识别完成后直接发送
  */
 'use strict';
 const fs = require('fs');
@@ -157,6 +159,27 @@ function fakeTextarea(value, start, end) {
   assert(/data-voice-state="transcribing"/.test(CSS), 'css defines mic transcribing state');
   assert(!/\.voice-input-bar/.test(CSS), 'legacy pill bar css removed');
   assert(!/\.voice-input-bar/.test(src), 'legacy pill bar js removed');
+}
+
+// ---------- P6: 聚焦态（键盘已弹出）不触发长按语音 ----------
+{
+  assert(sb.voiceHoldAllowed(true, false) === true, 'touch unfocused -> hold allowed');
+  assert(sb.voiceHoldAllowed(true, true) === false, 'touch focused (keyboard up) -> hold disabled');
+  assert(sb.voiceHoldAllowed(false, false) === true, 'mouse unfocused -> hold allowed');
+  assert(sb.voiceHoldAllowed(false, true) === true, 'mouse focused -> hold still allowed');
+  assert(/if \(!voiceHoldAllowed\(isTouch, wasFocused\)\) return;/.test(src),
+    'beginPress skips arming hold timer when not allowed');
+}
+
+// ---------- P7: 识别后直接发送 ----------
+{
+  assert(/function voiceSendMessage\(\)/.test(src), 'voiceSendMessage helper exists');
+  assert(/voiceInsertTranscript\(msg, text\);\s*\n\s*voiceSendMessage\(\);/.test(src),
+    'transcribePcm sends right after inserting transcript');
+  assert(/typeof submitChatMessage === 'function'/.test(src),
+    'send reuses submitChatMessage when available');
+  assert(/getElementById\('send'\)/.test(src), 'falls back to #send button click');
+  assert(/document\.activeElement !== msg/.test(src), 'caret moved to end when textarea unfocused');
 }
 
 if (failed) {
