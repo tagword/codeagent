@@ -119,7 +119,7 @@ function duplexTruncateForTts(text, maxChars) {
 
 function duplexStatusLabel(state) {
   switch (state) {
-    case 'listening': return '在听…（直接说话）';
+    case 'listening': return '在听…';
     case 'capturing': return '正在听你说…';
     case 'transcribing': return '识别中…';
     case 'thinking': return '思考中…';
@@ -189,10 +189,26 @@ function duplexPlainForTts(raw) {
   var thinkTimer = 0;
 
   var bar = null;
+  var barViz = null;
   var barStatus = null;
+  var barSub = null;
   var barInterrupt = null;
+  var lastSaid = '';
+  var vizLevel = 0;
 
   function sl() { return document.getElementById('log'); }
+
+  function duplexStatusHint(state) {
+    switch (state) {
+      case 'listening': return '直接说话，说完自动发送';
+      case 'capturing': return '说完停顿一下即可';
+      case 'transcribing': return '正在把你的话转成文字';
+      case 'thinking': return '已发送，等待回答';
+      case 'waiting': return '当前回答结束后自动发送';
+      case 'speaking': return '直接开口说话可打断';
+      default: return '';
+    }
+  }
 
   function ensureBar() {
     if (bar) return bar;
@@ -202,15 +218,32 @@ function duplexPlainForTts(raw) {
     bar.setAttribute('role', 'status');
     bar.setAttribute('aria-live', 'polite');
 
-    var dot = document.createElement('span');
-    dot.className = 'duplex-bar__dot';
-    dot.setAttribute('aria-hidden', 'true');
-    bar.appendChild(dot);
+    barViz = document.createElement('span');
+    barViz.className = 'duplex-bar__viz';
+    barViz.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 4; i++) {
+      var bl = document.createElement('i');
+      bl.className = 'duplex-bar__bar';
+      barViz.appendChild(bl);
+    }
+    bar.appendChild(barViz);
+
+    var col = document.createElement('span');
+    col.className = 'duplex-bar__col';
 
     barStatus = document.createElement('span');
     barStatus.className = 'duplex-bar__status';
     barStatus.textContent = '';
-    bar.appendChild(barStatus);
+    col.appendChild(barStatus);
+
+    barSub = document.createElement('span');
+    barSub.className = 'duplex-bar__sub';
+    barSub.textContent = '';
+    col.appendChild(barSub);
+    bar.appendChild(col);
+
+    var acts = document.createElement('span');
+    acts.className = 'duplex-bar__actions';
 
     barInterrupt = document.createElement('button');
     barInterrupt.type = 'button';
@@ -221,29 +254,54 @@ function duplexPlainForTts(raw) {
       e.stopPropagation();
       if (state === 'speaking') { stopSpeakingAudio(); backToListening(); }
     });
-    bar.appendChild(barInterrupt);
+    acts.appendChild(barInterrupt);
 
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'duplex-bar__btn duplex-bar__btn--close';
     closeBtn.textContent = '结束';
+    closeBtn.title = '结束语音对话';
+    closeBtn.setAttribute('aria-label', '结束语音对话');
     closeBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       stopDuplex('已结束语音对话');
     });
-    bar.appendChild(closeBtn);
+    acts.appendChild(closeBtn);
+
+    bar.appendChild(acts);
     document.body.appendChild(bar);
     return bar;
   }
 
   function placeBar() {
     if (!bar) return;
-    var comp = document.querySelector('.compose');
-    if (!comp) return;
-    var r = comp.getBoundingClientRect();
-    var bottom = Math.round(window.innerHeight - r.top + 10);
+    var box = document.querySelector('.compose__box') || document.querySelector('.compose');
+    if (!box) return;
+    var r = box.getBoundingClientRect();
+    if (!r.width) return;
+    var w = Math.min(Math.round(r.width), 560);
+    bar.style.width = w + 'px';
+    bar.style.left = Math.round(r.left + (r.width - w) / 2) + 'px';
+    bar.style.transform = 'none';
+    var bottom = Math.round(window.innerHeight - r.top + 8);
     bottom = Math.min(Math.max(bottom, 12), Math.round(window.innerHeight - 72));
     bar.style.bottom = bottom + 'px';
+  }
+
+  function renderSub() {
+    if (!barSub) return;
+    var sub = '';
+    if (state === 'speaking' && currentPlain) {
+      sub = '播报：' + currentPlain;
+    } else if (lastSaid) {
+      sub = '你说：' + lastSaid;
+    }
+    barSub.textContent = sub || duplexStatusHint(state);
+  }
+
+  function setSaid(text) {
+    lastSaid = String(text || '').trim();
+    renderSub();
   }
 
   function setStatus(st, text) {
@@ -253,11 +311,19 @@ function duplexPlainForTts(raw) {
     bar.hidden = !active;
     bar.setAttribute('data-duplex-state', st || 'off');
     if (barStatus) barStatus.textContent = text != null ? text : duplexStatusLabel(st);
+    renderSub();
     if (barInterrupt) barInterrupt.hidden = st !== 'speaking';
     if (btn) {
       if (active) btn.setAttribute('data-duplex-state', st || 'on');
       else btn.removeAttribute('data-duplex-state');
     }
+  }
+
+  function pulseViz(rms) {
+    if (!barViz) return;
+    var target = Math.min(1, Math.sqrt(Math.max(0, rms)) * 2.4);
+    vizLevel = vizLevel * 0.55 + target * 0.45;
+    barViz.style.setProperty('--lv', vizLevel.toFixed(3));
   }
 
   function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} }
@@ -349,6 +415,7 @@ function duplexPlainForTts(raw) {
     var frameMs = frame.length / captureRate * 1000;
     lastFrameMs = frameMs;
     var rms = duplexRms(frame);
+    pulseViz(rms);
 
     if (state === 'speaking') {
       // 播放期：保留较长前摇（用户打断时把这句话的开头也带上）+ 检测打断
@@ -479,6 +546,7 @@ function duplexPlainForTts(raw) {
       setStatus('listening', '没识别到内容，继续说话…');
       return;
     }
+    setSaid(text);
     duplexSendText(text);
   }
 
@@ -563,6 +631,7 @@ function duplexPlainForTts(raw) {
     }
     currentPlain = plain;
     setStatus('speaking', duplexStatusLabel('speaking'));
+    renderSub();
     if (typeof stopBubbleTtsPlayback === 'function') stopBubbleTtsPlayback();
     var settings = (typeof getTtsPlaybackSettings === 'function')
       ? getTtsPlaybackSettings() : { voice_id: '', model: '' };
@@ -683,6 +752,8 @@ function duplexPlainForTts(raw) {
     active = true;
     duplexSid = sessionId;
     cfg = duplexCfg();
+    lastSaid = '';
+    vizLevel = 0;
     try { msg.blur(); } catch (_) {}
     try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
     buzz(12);
@@ -721,6 +792,8 @@ function duplexPlainForTts(raw) {
   window.__voiceDuplex = {
     start: startDuplex,
     stop: stopDuplex,
-    getState: function () { return state; }
+    getState: function () { return state; },
+    __setStatus: function (st, text) { setStatus(st, text); },
+    __setSaid: setSaid
   };
 })();

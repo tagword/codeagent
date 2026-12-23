@@ -1,124 +1,213 @@
-/* Full-duplex voice conversation (06e-voice-duplex.js) — dock button + status bar.
+/* Full-duplex voice conversation (06e-voice-duplex.js) — dock toggle + voice HUD.
    Colors/spacing come from theme tokens (light + dark). */
 
+/* ---------- Dock toggle ---------- */
 .compose__duplex-btn {
   position: relative;
   border-radius: var(--r-full);
   color: var(--text-muted);
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 .compose__duplex-btn[hidden] { display: none !important; }
 .compose__duplex-btn:hover:not(:disabled) { color: var(--text); }
 .compose__duplex-btn[data-duplex-state] {
   color: var(--accent);
-  border-color: var(--accent);
   background: var(--accent-soft);
-  animation: duplex-btn-breathe 1.8s ease-in-out infinite;
-}
-.compose__duplex-btn[data-duplex-state="capturing"],
-.compose__duplex-btn[data-duplex-state="transcribing"] {
-  color: #fff;
-  background: var(--danger);
-  border-color: var(--danger);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  animation: duplex-btn-breathe 2s ease-in-out infinite;
 }
 @keyframes duplex-btn-breathe {
   0%, 100% { box-shadow: 0 0 0 0 var(--accent-ring); }
-  50% { box-shadow: 0 0 0 5px var(--accent-ring); }
+  50% { box-shadow: 0 0 0 4px var(--accent-ring); }
 }
 
-/* ---------- 状态条（固定在中下方，驾驶时一眼可见） ---------- */
+/* ---------- Voice HUD — docked above the composer, same width ---------- */
 .duplex-bar {
   position: fixed;
   left: 50%;
   bottom: 104px;
   transform: translateX(-50%);
   z-index: 260;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: min(92vw, 560px);
-  padding: 10px 12px 10px 14px;
+  gap: 12px;
+  max-width: calc(100vw - 16px);
+  padding: 11px 12px 11px 15px;
   border: 1px solid var(--border);
-  border-radius: var(--r-full);
+  border-radius: var(--r-2xl);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
   font-size: 14px;
-  line-height: 1.3;
+  line-height: 1.25;
   user-select: none;
   -webkit-user-select: none;
-  animation: duplex-bar-in 0.16s ease-out;
+  animation: duplex-bar-in 0.18s ease-out;
 }
 .duplex-bar[hidden] { display: none !important; }
 @keyframes duplex-bar-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.duplex-bar__dot {
+/* 左侧：随麦克风电平跳动的波形 */
+.duplex-bar__viz {
+  --lv: 0;
   flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 26px;
+  height: 22px;
+}
+.duplex-bar__bar {
+  width: 3px;
+  height: 100%;
   border-radius: var(--r-full);
-  background: var(--text-subtle);
-}
-.duplex-bar[data-duplex-state="listening"] .duplex-bar__dot {
-  background: var(--success);
-  animation: duplex-dot-pulse 1.6s ease-in-out infinite;
-}
-.duplex-bar[data-duplex-state="capturing"] .duplex-bar__dot {
-  background: var(--danger);
-  animation: duplex-dot-pulse 0.7s ease-in-out infinite;
-}
-.duplex-bar[data-duplex-state="transcribing"] .duplex-bar__dot,
-.duplex-bar[data-duplex-state="thinking"] .duplex-bar__dot,
-.duplex-bar[data-duplex-state="waiting"] .duplex-bar__dot {
   background: var(--accent);
-  animation: duplex-dot-pulse 1s ease-in-out infinite;
+  opacity: 0.85;
+  transform-origin: center;
+  transition: transform 0.1s linear, opacity 0.2s ease, background 0.2s ease;
 }
-.duplex-bar[data-duplex-state="speaking"] .duplex-bar__dot {
-  background: var(--accent);
-  animation: duplex-dot-pulse 1.4s ease-in-out infinite;
+.duplex-bar__bar:nth-child(1) { transform: scaleY(calc(0.18 + var(--lv, 0) * 0.50)); }
+.duplex-bar__bar:nth-child(2) { transform: scaleY(calc(0.28 + var(--lv, 0) * 0.72)); }
+.duplex-bar__bar:nth-child(3) { transform: scaleY(calc(0.22 + var(--lv, 0) * 0.60)); }
+.duplex-bar__bar:nth-child(4) { transform: scaleY(calc(0.16 + var(--lv, 0) * 0.42)); }
+
+.duplex-bar[data-duplex-state="listening"] .duplex-bar__bar { opacity: 0.7; }
+.duplex-bar[data-duplex-state="capturing"] .duplex-bar__bar { opacity: 1; }
+
+.duplex-bar[data-duplex-state="transcribing"] .duplex-bar__bar,
+.duplex-bar[data-duplex-state="thinking"] .duplex-bar__bar,
+.duplex-bar[data-duplex-state="waiting"] .duplex-bar__bar {
+  opacity: 0.35;
+  animation: duplex-think 1.1s ease-in-out infinite;
 }
-@keyframes duplex-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.8); }
+.duplex-bar[data-duplex-state="transcribing"] .duplex-bar__bar:nth-child(2),
+.duplex-bar[data-duplex-state="thinking"] .duplex-bar__bar:nth-child(2),
+.duplex-bar[data-duplex-state="waiting"] .duplex-bar__bar:nth-child(2) { animation-delay: 0.15s; }
+.duplex-bar[data-duplex-state="transcribing"] .duplex-bar__bar:nth-child(3),
+.duplex-bar[data-duplex-state="thinking"] .duplex-bar__bar:nth-child(3),
+.duplex-bar[data-duplex-state="waiting"] .duplex-bar__bar:nth-child(3) { animation-delay: 0.3s; }
+.duplex-bar[data-duplex-state="transcribing"] .duplex-bar__bar:nth-child(4),
+.duplex-bar[data-duplex-state="thinking"] .duplex-bar__bar:nth-child(4),
+.duplex-bar[data-duplex-state="waiting"] .duplex-bar__bar:nth-child(4) { animation-delay: 0.45s; }
+@keyframes duplex-think {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
 }
 
-.duplex-bar__status {
+.duplex-bar[data-duplex-state="speaking"] .duplex-bar__bar {
+  animation: duplex-speak 0.9s ease-in-out infinite;
+}
+.duplex-bar[data-duplex-state="speaking"] .duplex-bar__bar:nth-child(2) { animation-delay: 0.12s; }
+.duplex-bar[data-duplex-state="speaking"] .duplex-bar__bar:nth-child(3) { animation-delay: 0.24s; }
+.duplex-bar[data-duplex-state="speaking"] .duplex-bar__bar:nth-child(4) { animation-delay: 0.36s; }
+@keyframes duplex-speak {
+  0%, 100% { transform: scaleY(0.25); }
+  50% { transform: scaleY(0.95); }
+}
+
+/* 中间：主状态 + 副标题（提示或听写回显） */
+.duplex-bar__col {
   flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.duplex-bar__status {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-secondary);
+}
+.duplex-bar__sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.duplex-bar__btn {
+/* 右侧：操作按钮 */
+.duplex-bar__actions {
   flex: 0 0 auto;
-  padding: 7px 14px;
-  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+.duplex-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
   border-radius: var(--r-full);
-  background: var(--bg-subtle);
+  background: var(--bg-panel);
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;
+  font-family: inherit;
+  line-height: 1;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .duplex-bar__btn[hidden] { display: none !important; }
-.duplex-bar__btn:hover { background: var(--bg-hover); color: var(--text); }
+.duplex-bar__btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.duplex-bar__btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .duplex-bar__btn--interrupt {
-  border-color: var(--danger);
   color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: transparent;
+}
+.duplex-bar__btn--interrupt:hover {
+  color: var(--danger);
+  border-color: var(--danger);
   background: var(--danger-soft);
 }
+
 .duplex-bar__btn--close {
+  padding: 0 8px;
   border-color: transparent;
-  color: #fff;
-  background: var(--accent);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
 }
-.duplex-bar__btn--close:hover { background: var(--accent-hover); color: #fff; }
+.duplex-bar__btn--close:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text);
+}
 
 @media (max-width: 640px) {
-  .duplex-bar { bottom: 92px; font-size: 13px; }
-  .duplex-bar__status { white-space: normal; }
+  .duplex-bar {
+    gap: 10px;
+    padding: 10px 8px 10px 12px;
+    border-radius: var(--r-xl);
+  }
+  .duplex-bar__status { font-size: 13.5px; }
+  .duplex-bar__sub { font-size: 11.5px; }
+  .duplex-bar__btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .duplex-bar__btn--close { padding: 0 6px; font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .duplex-bar__bar,
+  .compose__duplex-btn[data-duplex-state] { animation: none; }
 }

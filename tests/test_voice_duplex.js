@@ -152,6 +152,8 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
   assert(HTML.indexOf('duplexBtn') < HTML.indexOf('id="send"'), 'duplex button sits before send button');
   assert(/\.duplex-bar\s*\{/.test(CSS), 'css defines .duplex-bar');
   assert(/\.duplex-bar__btn--interrupt/.test(CSS), 'css defines interrupt button');
+  assert(/\.duplex-bar__viz\s*\{/.test(CSS), 'css defines duplex level meter');
+  assert(/\.duplex-bar__sub\s*\{/.test(CSS), 'css defines duplex sub line');
   assert(/data-duplex-state="speaking"/.test(CSS), 'css covers speaking state');
 
   assert(/ca:run-finished/.test(WS), 'ws layer dispatches ca:run-finished');
@@ -166,6 +168,7 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
   assert(/if \(!echoCancelled\)/.test(src), 'barge-in disabled without echoCancellation');
   assert(/typeof submitChatMessage === 'function'/.test(src), 'sends via submitChatMessage');
   assert(/__voiceDuplex/.test(src), 'exposes window.__voiceDuplex for automation');
+  assert(/__setSaid/.test(src), 'exposes setSaid for automation');
 }
 
 if (failed) {

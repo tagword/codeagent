@@ -17,7 +17,8 @@
     VAD 自动断句（尾静音 800ms）→ 火山一句话识别 → 自动发送 → 等回答完成 → MiniMax TTS 自动朗读 → 继续聆听
   - 新模块 `codeagent/web/static/06e-voice-duplex.js` + `06e-voice-duplex.css`：自适应噪声底 + 前摇（避免吞字）+
     单句超长自动切句（25s）；播放期保留前摇并做回声消除下的打断检测（用户说话即停播转入下一句）；
-    底部状态条显示 listening/capturing/transcribing/thinking/speaking + 「打断 / 结束」按钮
+    输入框上方语音 HUD（与输入框同宽、桌面封顶 560px）：电平波形 + 两行文案（状态 / 你说·播报·提示）+
+    「打断 / 结束」按钮（打断仅朗读时出现，结束为弱化文字按钮）
   - 衔接：`04-ws-connect.js` 的 `run_finished`/`run_started` 与 `06-chat.js` 的同步 POST 返回都派发
     `ca:run-finished` / `ca:run-started` 事件（按当前会话过滤），语音对话据此朗读最终回复；
     自动续跑时停掉上段朗读回到思考态
