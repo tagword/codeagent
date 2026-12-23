@@ -4,6 +4,13 @@
 
 ### 新增
 
+- **长按输入框语音输入（WebUI，手机端免弹键盘）**
+  - 未聚焦时按住输入框 ≥420ms 开始录音（不弹键盘），松开即识别并把文本插入光标处；短按仍唤起键盘
+  - 浏览器端 WebAudio 采集 16k/16bit/单声道 PCM → `POST /api/audio/transcribe` → 火山引擎一句话识别（`bigmodel_nostream`）→ 文本回填
+  - 新增 `codeagent/core/volc_asr.py`（火山 v3 二进制协议 + 一次性识别），凭据读 `config/env`：`VOLC_ASR_API_KEY`（或 `VOLC_ASR_APPID`+`VOLC_ASR_ACCESS_KEY`）
+  - `audio_api` 入参改为 `{audio_base64, sample_rate=16000, language=zh-CN}`；未配置凭据 503、识别失败 502、超长 413
+  - 测试：`tests/test_volc_asr.py`、`tests/test_audio_api.py`、`tests/test_voice_input.js`
+
 - **会话间消息（session_message）：让一个会话给另一个会话发消息并等它回复**
   - 新工具 `session_list` / `session_message` / `session_status` / `session_cancel`（同一 agent、任意 project，含未分类）
   - 执行载体是目标会话自己的 `run_chat_turn`：复用其历史/规则/工作区，WS 可见、可停止、可压缩、持久化

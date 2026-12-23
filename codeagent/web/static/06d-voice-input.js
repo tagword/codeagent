@@ -1,34 +1,48 @@
 /* Long-press voice input on the chat textarea.
-   Hold #msg ≥ VOICE_HOLD_MS → MediaRecorder → upload attachment → POST /api/audio/transcribe
-   → insert transcript into the textarea. Release to finish. */
+   Hold #msg ≥ VOICE_HOLD_MS → capture 16k/16bit mono PCM via WebAudio →
+   POST /api/audio/transcribe (火山一句话识别) → insert transcript into the textarea.
+   Release to finish. */
 
 var VOICE_HOLD_MS = 420;
 var VOICE_MOVE_CANCEL_PX = 12;
 var VOICE_MIN_RECORD_MS = 500;
 var VOICE_MAX_RECORD_MS = 60000;
-var VOICE_MIME_CANDIDATES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/mp4',
-  'audio/ogg;codecs=opus'
-];
+var VOICE_TARGET_RATE = 16000;
+var VOICE_PROCESSOR_SIZE = 4096;
 
-function voicePickMime() {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-  for (var i = 0; i < VOICE_MIME_CANDIDATES.length; i++) {
-    if (MediaRecorder.isTypeSupported(VOICE_MIME_CANDIDATES[i])) return VOICE_MIME_CANDIDATES[i];
+function voiceResampleToInt16(input, fromRate, toRate) {
+  var to = toRate || VOICE_TARGET_RATE;
+  var len = input.length;
+  if (!len) return new Int16Array(0);
+  var outLen = fromRate === to ? len : Math.max(1, Math.floor(len * to / fromRate));
+  var out = new Int16Array(outLen);
+  var ratio = fromRate / to;
+  for (var i = 0; i < outLen; i++) {
+    var pos = i * ratio;
+    var i0 = Math.floor(pos);
+    var i1 = i0 + 1 < len ? i0 + 1 : len - 1;
+    var frac = pos - i0;
+    var v = input[i0] * (1 - frac) + input[i1] * frac;
+    if (v > 1) v = 1;
+    if (v < -1) v = -1;
+    out[i] = v < 0 ? Math.round(v * 0x8000) : Math.round(v * 0x7fff);
   }
-  return '';
+  return out;
 }
 
-function voiceExtForMime(mime) {
-  var m = String(mime || '').toLowerCase();
-  if (m.indexOf('webm') >= 0) return 'webm';
-  if (m.indexOf('mp4') >= 0 || m.indexOf('m4a') >= 0 || m.indexOf('aac') >= 0) return 'm4a';
-  if (m.indexOf('ogg') >= 0) return 'ogg';
-  if (m.indexOf('wav') >= 0) return 'wav';
-  if (m.indexOf('mpeg') >= 0 || m.indexOf('mp3') >= 0) return 'mp3';
-  return 'webm';
+function voiceInt16ToBase64(samples) {
+  var bytes = new Uint8Array(samples.length * 2);
+  for (var i = 0; i < samples.length; i++) {
+    var v = samples[i];
+    bytes[i * 2] = v & 0xff;
+    bytes[i * 2 + 1] = (v >> 8) & 0xff;
+  }
+  var bin = '';
+  var CHUNK = 0x8000;
+  for (var j = 0; j < bytes.length; j += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(j, j + CHUNK));
+  }
+  return btoa(bin);
 }
 
 function voiceInsertTranscript(textarea, text) {
@@ -52,7 +66,8 @@ function voiceInsertTranscript(textarea, text) {
 (function initVoiceInput() {
   var msg = document.getElementById('msg');
   if (!msg || typeof navigator === 'undefined') return;
-  if (typeof MediaRecorder === 'undefined') return;
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
 
   var composeEl = msg.closest ? msg.closest('.compose') : null;
   var bar = null;
@@ -66,9 +81,14 @@ function voiceInsertTranscript(textarea, text) {
   var lastGestureAt = 0;
   var recording = false;
   var busy = false;
-  var recorder = null;
+  var audioCtx = null;
+  var source = null;
+  var processor = null;
+  var muteGain = null;
   var stream = null;
-  var chunks = [];
+  var pcmChunks = [];
+  var pcmLength = 0;
+  var captureRate = VOICE_TARGET_RATE;
   var recordStartedAt = 0;
   var discardRecording = false;
 
@@ -107,6 +127,20 @@ function voiceInsertTranscript(textarea, text) {
     }
   }
 
+  function teardownAudio() {
+    try { if (source) source.disconnect(); } catch (_) {}
+    try { if (processor) processor.disconnect(); } catch (_) {}
+    try { if (muteGain) muteGain.disconnect(); } catch (_) {}
+    source = null;
+    processor = null;
+    muteGain = null;
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (_) {}
+      audioCtx = null;
+    }
+    releaseStream();
+  }
+
   function clearHold() {
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
     pressStart = null;
@@ -120,61 +154,57 @@ function voiceInsertTranscript(textarea, text) {
     recording = false;
     if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
     msg.classList.remove('is-voice-recording');
+    teardownAudio();
+    var durationMs = Date.now() - recordStartedAt;
+    var discarded = discardRecording;
+    discardRecording = false;
+    if (discarded || durationMs < VOICE_MIN_RECORD_MS || !pcmLength) {
+      pcmChunks = [];
+      pcmLength = 0;
+      if (!busy) setBar('hidden');
+      return;
+    }
+    var merged = new Float32Array(pcmLength);
+    var offset = 0;
+    for (var i = 0; i < pcmChunks.length; i++) {
+      merged.set(pcmChunks[i], offset);
+      offset += pcmChunks[i].length;
+    }
+    var samples = voiceResampleToInt16(merged, captureRate, VOICE_TARGET_RATE);
+    pcmChunks = [];
+    pcmLength = 0;
+    if (!samples.length) {
+      setBar('hidden');
+      return;
+    }
+    var audioBase64;
     try {
-      if (recorder && recorder.state !== 'inactive') recorder.stop();
-    } catch (_) {}
+      audioBase64 = voiceInt16ToBase64(samples);
+    } catch (e) {
+      systemMsg('err', '语音处理失败：' + ((e && e.message) || e));
+      setBar('hidden');
+      return;
+    }
+    transcribePcm(audioBase64);
   }
 
-  function blobToBase64(blob) {
-    return new Promise(function(resolve, reject) {
-      var reader = new FileReader();
-      reader.onload = function() {
-        var s = String(reader.result || '');
-        var i = s.indexOf(',');
-        resolve(i >= 0 ? s.slice(i + 1) : s);
-      };
-      reader.onerror = function() { reject(new Error('读取录音失败')); };
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function transcribeBlob(blob, mime) {
+  async function transcribePcm(audioBase64) {
     busy = true;
     setBar('transcribing', '识别中…');
     try {
-      var ext = voiceExtForMime(mime);
-      var filename = 'voice-' + Date.now() + '.' + ext;
-      var data_base64 = await blobToBase64(blob);
-      var r1 = await fetch('/api/attachments/batch', {
+      var resp = await fetch('/api/audio/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({
-          agent_id: agentId,
-          session_id: sessionId,
-          files: [{ filename: filename, mime: mime, data_base64: data_base64 }]
+          audio_base64: audioBase64,
+          sample_rate: VOICE_TARGET_RATE,
+          language: 'zh-CN'
         })
       });
-      var j1 = await r1.json().catch(function() { return {}; });
-      if (!r1.ok) throw new Error(j1.detail || r1.statusText || '上传失败');
-      var aid = (j1.attachment_ids && j1.attachment_ids[0]) || '';
-      if (!aid) throw new Error((j1.errors && j1.errors[0]) || '上传失败');
-
-      var r2 = await fetch('/api/audio/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          agent_id: agentId,
-          session_id: sessionId,
-          attachment_id: aid,
-          audio_llm_id: (typeof getSelectedAudioModel === 'function' ? getSelectedAudioModel() : '')
-        })
-      });
-      var j2 = await r2.json().catch(function() { return {}; });
-      if (!r2.ok) throw new Error(j2.detail || r2.statusText || '转写失败');
-
-      var text = String(j2.text || '').trim();
+      var data = await resp.json().catch(function() { return {}; });
+      if (!resp.ok) throw new Error(data.detail || resp.statusText || '转写失败');
+      var text = String(data.text || '').trim();
       if (!text) {
         systemMsg('info', '没识别到语音内容');
         return;
@@ -188,35 +218,8 @@ function voiceInsertTranscript(textarea, text) {
     }
   }
 
-  function onRecorderStop() {
-    var durationMs = Date.now() - recordStartedAt;
-    var discarded = discardRecording;
-    discardRecording = false;
-    releaseStream();
-    if (discarded || durationMs < VOICE_MIN_RECORD_MS || !chunks.length) {
-      chunks = [];
-      recorder = null;
-      if (!busy) setBar('hidden');
-      return;
-    }
-    var blobMime = (recorder && recorder.mimeType) || (chunks[0] && chunks[0].type) || 'audio/webm';
-    var blob = new Blob(chunks, { type: blobMime });
-    chunks = [];
-    recorder = null;
-    if (blob.size < 400) {
-      setBar('hidden');
-      return;
-    }
-    transcribeBlob(blob, blobMime);
-  }
-
   async function startRecording() {
     if (busy || recording) return;
-    if (typeof audioModelReadyForAttachments === 'function' && !audioModelReadyForAttachments()) {
-      longPressFired = false;
-      systemMsg('err', '请先选择音频转写模型（模型栈 → 音频）');
-      return;
-    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       longPressFired = false;
       systemMsg('err', '当前页面无法使用麦克风：需通过 HTTPS 或 localhost 访问');
@@ -226,7 +229,7 @@ function voiceInsertTranscript(textarea, text) {
       msg.blur();
       if (window.getSelection) { try { window.getSelection().removeAllRanges(); } catch (_) {} }
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true }
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
       });
     } catch (err) {
       longPressFired = false;
@@ -242,32 +245,34 @@ function voiceInsertTranscript(textarea, text) {
       systemMsg('info', '麦克风已授权，请再次长按输入框说话');
       return;
     }
-    var mime = voicePickMime();
     try {
-      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-    } catch (_) {
-      try { recorder = new MediaRecorder(stream); } catch (e) {
-        releaseStream();
-        systemMsg('err', '无法开始录音：' + ((e && e.message) || e));
-        return;
+      try {
+        audioCtx = new AudioCtx({ sampleRate: VOICE_TARGET_RATE });
+      } catch (_) {
+        audioCtx = new AudioCtx();
       }
-    }
-    chunks = [];
-    recorder.ondataavailable = function(ev) {
-      if (ev.data && ev.data.size) chunks.push(ev.data);
-    };
-    recorder.onstop = onRecorderStop;
-    recorder.onerror = function() {
-      recording = false;
-      msg.classList.remove('is-voice-recording');
-      releaseStream();
-      setBar('hidden');
-      systemMsg('err', '录音出错');
-    };
-    try {
-      recorder.start();
+      if (audioCtx.state === 'suspended' && audioCtx.resume) {
+        try { await audioCtx.resume(); } catch (_) {}
+      }
+      captureRate = audioCtx.sampleRate || VOICE_TARGET_RATE;
+      source = audioCtx.createMediaStreamSource(stream);
+      processor = audioCtx.createScriptProcessor(VOICE_PROCESSOR_SIZE, 1, 1);
+      muteGain = audioCtx.createGain();
+      muteGain.gain.value = 0;
+      pcmChunks = [];
+      pcmLength = 0;
+      processor.onaudioprocess = function(ev) {
+        var input = ev.inputBuffer.getChannelData(0);
+        var copy = new Float32Array(input.length);
+        copy.set(input);
+        pcmChunks.push(copy);
+        pcmLength += copy.length;
+      };
+      source.connect(processor);
+      processor.connect(muteGain);
+      muteGain.connect(audioCtx.destination);
     } catch (e) {
-      releaseStream();
+      teardownAudio();
       systemMsg('err', '无法开始录音：' + ((e && e.message) || e));
       return;
     }
@@ -349,12 +354,8 @@ function voiceInsertTranscript(textarea, text) {
   window.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && recording) {
       clearHold();
-      recording = false;
       discardRecording = true;
-      msg.classList.remove('is-voice-recording');
-      try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (_) {}
-      releaseStream();
-      setBar('hidden');
+      stopRecording();
     }
   });
 })();

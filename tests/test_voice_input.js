@@ -2,9 +2,9 @@
 /**
  * 长按输入框语音输入（06d-voice-input.js）纯函数回归测试。
  * 从真实源文件加载（mock 浏览器环境），验证：
- *  P1: voicePickMime 按候选顺序挑选受支持的 mime，无支持时返回 ''
- *  P2: voiceExtForMime 映射音频扩展名（m4a 必须不是 mp4，否则服务端 mime 猜成 video）
- *  P3: voiceInsertTranscript 在光标处插入、自动补空格、替换选区、触发 input 事件
+ *  P1: voiceResampleToInt16 —— 16k 直通 / 48k→16k 降采样长度与幅值 / 裁剪与量化
+ *  P2: voiceInt16ToBase64 —— 小端 16bit 编码，可被服务端 base64 解出同样字节
+ *  P3: voiceInsertTranscript —— 光标处插入、自动补空格、替换选区、触发 input 事件
  */
 'use strict';
 const fs = require('fs');
@@ -14,16 +14,16 @@ const path = require('path');
 const SRC = path.join('/home/u2/agent/codeagent/codeagent/web/static', '06d-voice-input.js');
 const src = fs.readFileSync(SRC, 'utf8');
 
-function makeSandbox(mediaRecorderMock) {
+function makeSandbox() {
   const sandbox = {
     console,
     document: { getElementById: () => null },
     navigator: {},
     window: { addEventListener: () => {} },
-    setTimeout, clearTimeout, Date, Math, JSON, Promise,
-    Event: class { constructor(type) { this.type = type; } },
+    setTimeout, clearTimeout, Date, Math, JSON, Promise, String,
+    Float32Array, Int16Array, Uint8Array,
+    btoa, atob, Event: class { constructor(type) { this.type = type; } },
   };
-  if (mediaRecorderMock) sandbox.MediaRecorder = mediaRecorderMock;
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox, { filename: 'voice-input.js' });
   return sandbox;
@@ -35,26 +35,40 @@ function assert(cond, msg) {
   else console.log('ok: ' + msg);
 }
 
-// ---------- P1: voicePickMime ----------
+const sb = makeSandbox();
+
+// ---------- P1: voiceResampleToInt16 ----------
 {
-  const sb = makeSandbox({ isTypeSupported: (m) => m === 'audio/webm' });
-  assert(sb.voicePickMime() === 'audio/webm', 'picks first supported candidate in order');
+  const same = sb.voiceResampleToInt16(new Float32Array([0, 0.5, -0.5, 1, -1]), 16000, 16000);
+  assert(same.length === 5, 'same rate keeps length');
+  assert(same[1] === 16384, '0.5 -> 16383/16384 (positive scale)');
+  assert(same[2] === -16384, '-0.5 -> -16384 (negative scale 32768)');
+  assert(same[3] === 32767, '1 clamps to 32767');
+  assert(same[4] === -32768, '-1 clamps to -32768');
+  assert(same[0] === 0, '0 -> 0');
 
-  const sb2 = makeSandbox({ isTypeSupported: () => false });
-  assert(sb2.voicePickMime() === '', 'returns empty string when nothing supported');
+  const loud = sb.voiceResampleToInt16(new Float32Array([3, -3]), 16000, 16000);
+  assert(loud[0] === 32767 && loud[1] === -32768, 'out-of-range samples clamp');
 
-  const sb3 = makeSandbox(null);
-  assert(sb3.voicePickMime() === '', 'returns empty string without MediaRecorder');
+  // 48k → 16k：长度 3 倍缩小，线性插值取到 1/3 处
+  const ramp = new Float32Array(48);
+  for (let i = 0; i < 48; i++) ramp[i] = i / 48;
+  const down = sb.voiceResampleToInt16(ramp, 48000, 16000);
+  assert(down.length === 16, '48k->16k length is 1/3');
+  assert(down[1] > down[0] && down[15] > down[14], 'downsampled signal stays monotonic');
+
+  assert(sb.voiceResampleToInt16(new Float32Array(0), 48000, 16000).length === 0, 'empty -> empty');
 }
 
-// ---------- P2: voiceExtForMime ----------
+// ---------- P2: voiceInt16ToBase64 ----------
 {
-  const sb = makeSandbox(null);
-  assert(sb.voiceExtForMime('audio/webm;codecs=opus') === 'webm', 'webm -> webm');
-  assert(sb.voiceExtForMime('audio/mp4') === 'm4a', 'audio/mp4 -> m4a (not mp4)');
-  assert(sb.voiceExtForMime('audio/ogg;codecs=opus') === 'ogg', 'ogg -> ogg');
-  assert(sb.voiceExtForMime('audio/mpeg') === 'mp3', 'mpeg -> mp3');
-  assert(sb.voiceExtForMime('') === 'webm', 'empty -> webm fallback');
+  const b64 = sb.voiceInt16ToBase64(new Int16Array([1, -1, 258]));
+  const buf = Buffer.from(b64, 'base64');
+  assert(buf.length === 6, 'base64 decodes to 2 bytes per sample');
+  assert(buf[0] === 0x01 && buf[1] === 0x00, 'little endian 1 -> 01 00');
+  assert(buf[2] === 0xff && buf[3] === 0xff, 'little endian -1 -> ff ff');
+  assert(buf[4] === 0x02 && buf[5] === 0x01, 'little endian 258 -> 02 01');
+  assert(sb.voiceInt16ToBase64(new Int16Array(0)) === '', 'empty samples -> empty string');
 }
 
 // ---------- P3: voiceInsertTranscript ----------
@@ -68,8 +82,6 @@ function fakeTextarea(value, start, end) {
   };
 }
 {
-  const sb = makeSandbox(null);
-
   const empty = fakeTextarea('', 0);
   sb.voiceInsertTranscript(empty, '你好');
   assert(empty.value === '你好', 'inserts into empty textarea');

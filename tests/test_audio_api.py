@@ -1,12 +1,12 @@
 """codeagent.server.audio_api.api_audio_transcribe 单元测试。
 
-覆盖：参数校验 / 附件不存在 / preset 解析失败 / 转写成功 / 转写失败。
-外部依赖（附件路径、preset、seed_tools 转写）用 monkeypatch 隔离。
+覆盖：参数校验（base64 / 对齐 / 采样率 / 过短缺失）/ 未配置凭据 503 /
+转写成功 / 火山失败 502。火山调用用 monkeypatch 隔离。
 """
 
 import asyncio
+import base64
 import json
-from pathlib import Path
 
 from codeagent.server import audio_api
 
@@ -27,83 +27,87 @@ def _body(resp):
     return json.loads(resp.body.decode("utf-8"))
 
 
-def test_missing_attachment_id_400():
-    resp = _call({"agent_id": "default", "session_id": "s1"})
-    assert resp.status_code == 400
-    assert "attachment_id" in _body(resp)["detail"]
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
 
 
-def test_attachment_not_found_404(monkeypatch):
-    monkeypatch.setattr(audio_api, "_resolve_path", lambda a, s, i: None)
-    resp = _call({"attachment_id": "abc", "agent_id": "default", "session_id": "s1"})
-    assert resp.status_code == 404
+def _ok_env(monkeypatch, text="你好世界"):
+    from codeagent.core import volc_asr
 
-
-def test_preset_resolution_error_422(tmp_path, monkeypatch):
-    f = tmp_path / "voice.webm"
-    f.write_bytes(b"x")
-    monkeypatch.setattr(audio_api, "_resolve_path", lambda a, s, i: f)
-
-    import codeagent.core.audio_models as am
-
-    def _boom(pid=None):
-        raise ValueError("audio preset required")
-
-    monkeypatch.setattr(am, "resolve_audio_preset", _boom)
-    resp = _call({"attachment_id": "abc", "audio_llm_id": "p1"})
-    assert resp.status_code == 422
-    assert "audio preset required" in _body(resp)["detail"]
-
-
-def test_transcribe_success(tmp_path, monkeypatch):
-    f = tmp_path / "voice.webm"
-    f.write_bytes(b"x")
-    monkeypatch.setattr(audio_api, "_resolve_path", lambda a, s, i: f)
-
-    import seed_tools.media as media
-
-    import codeagent.core.audio_models as am
-
-    monkeypatch.setattr(am, "resolve_audio_preset", lambda pid=None: {"id": "p1", "model": "whisper-1"})
+    monkeypatch.setattr(volc_asr, "volc_asr_configured", lambda: True)
     called = {}
 
-    def _fake_transcribe(preset, path, *, language="", prompt=""):
-        called["preset"] = preset
-        called["path"] = Path(path)
-        called["language"] = language
-        return "你好世界"
+    async def _fake(pcm, *, sample_rate=16000, language="zh-CN", timeout=30.0):
+        called.update(pcm=pcm, sample_rate=sample_rate, language=language)
+        return text
 
-    monkeypatch.setattr(media, "call_audio_transcription", _fake_transcribe)
+    monkeypatch.setattr(volc_asr, "transcribe_pcm", _fake)
+    return called
 
+
+def test_missing_audio_400():
+    resp = _call({})
+    assert resp.status_code == 400
+    assert "audio_base64" in _body(resp)["detail"]
+
+
+def test_invalid_base64_400():
+    # 非法字符仍会被 b64decode(validate=False) 忽略，但空内容会被拦
+    resp = _call({"audio_base64": "   "})
+    assert resp.status_code == 400
+
+
+def test_unaligned_pcm_400():
+    resp = _call({"audio_base64": _b64(b"\x00\x01\x02")})
+    assert resp.status_code == 400
+    assert "aligned" in _body(resp)["detail"]
+
+
+def test_bad_sample_rate_400():
+    resp = _call({"audio_base64": _b64(b"\x00\x00"), "sample_rate": 44100})
+    assert resp.status_code == 400
+    assert "sample_rate" in _body(resp)["detail"]
+
+
+def test_too_long_413():
+    big = b"\x00" * (audio_api.MAX_PCM_BYTES + 2)
+    resp = _call({"audio_base64": _b64(big)})
+    assert resp.status_code == 413
+
+
+def test_missing_credentials_503(monkeypatch):
+    from codeagent.core import volc_asr
+
+    monkeypatch.setattr(volc_asr, "volc_asr_configured", lambda: False)
+    resp = _call({"audio_base64": _b64(b"\x00\x01" * 100)})
+    assert resp.status_code == 503
+    assert "VOLC_ASR_API_KEY" in _body(resp)["detail"]
+
+
+def test_transcribe_success(monkeypatch):
+    called = _ok_env(monkeypatch, "今天天气不错")
+    pcm = b"\x01\x00" * 320
     resp = _call({
-        "attachment_id": "abc",
-        "agent_id": "default",
-        "session_id": "s1",
-        "audio_llm_id": "p1",
-        "language": "zh",
+        "audio_base64": "data:audio/pcm;base64," + _b64(pcm),
+        "sample_rate": 16000,
+        "language": "zh-CN",
     })
     assert resp.status_code == 200
-    assert _body(resp) == {"text": "你好世界"}
-    assert called["path"] == f
-    assert called["language"] == "zh"
+    assert _body(resp) == {"text": "今天天气不错"}
+    assert called["pcm"] == pcm
+    assert called["sample_rate"] == 16000
+    assert called["language"] == "zh-CN"
 
 
-def test_transcribe_failure_502(tmp_path, monkeypatch):
-    f = tmp_path / "voice.webm"
-    f.write_bytes(b"x")
-    monkeypatch.setattr(audio_api, "_resolve_path", lambda a, s, i: f)
+def test_transcribe_failure_502(monkeypatch):
+    from codeagent.core import volc_asr
 
-    import seed_tools.media as media
+    monkeypatch.setattr(volc_asr, "volc_asr_configured", lambda: True)
 
-    import codeagent.core.audio_models as am
+    async def _boom(pcm, **kw):
+        raise volc_asr.VolcAsrError("火山语音识别超时")
 
-    monkeypatch.setattr(am, "resolve_audio_preset", lambda pid=None: {"id": "p1"})
-
-    def _fail(preset, path, **kw):
-        raise ValueError("audio transcription failed (401)")
-
-    monkeypatch.setattr(media, "call_audio_transcription", _fail)
-
-    resp = _call({"attachment_id": "abc", "audio_llm_id": "p1"})
+    monkeypatch.setattr(volc_asr, "transcribe_pcm", _boom)
+    resp = _call({"audio_base64": _b64(b"\x00\x00" * 10)})
     assert resp.status_code == 502
-    assert "audio transcription failed" in _body(resp)["detail"]
+    assert "超时" in _body(resp)["detail"]
