@@ -1,5 +1,17 @@
 # Changelog
 
+## 未发布
+
+### 修复
+
+- **未分类会话收不到 WS 实时事件（流式输出 / 运行状态 / 停止反馈）**
+  - 现象：在「未分类」项目的会话里发消息，回复文本、运行中指示、工具轨迹都不实时刷新，只有 POST 返回后刷新页面才看到
+  - 根因：前端在未分类项目下用 `project_id=__unassigned__` 注册 WS，后端 `chat_turn` 广播用的是归一化后的 `project_id=""`
+    → `_memkey` 两侧不一致（`aid::__unassigned__::sid` vs `aid::sid`），事件全被丢弃
+  - 修复：`app_factory.normalize_session_project_id()` 统一 `__unassigned__ → ""`，
+    WS 注册、广播、`_resolve_session_project_id` 三处共用同一函数
+  - 回归测试：`tests/test_ws_unassigned_project_id.py`
+
 ## 1.2.16 (2026-12-11)
 
 ### 修复

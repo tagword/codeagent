@@ -16,6 +16,25 @@ _KATEX_FONT_RE = re.compile(r"^/katex-fonts/([A-Za-z0-9_\-]+\.woff2)$")
 
 logger = logging.getLogger(__name__)
 
+
+def normalize_session_project_id(raw: Any) -> str:
+    """归一化客户端传来的 project_id：``__unassigned__`` → ``""``。
+
+    WS 注册表 key 与内存会话缓存 key 必须一致（「未分类」= 空串）。
+    否则前端用 ``__unassigned__`` 注册 WS，服务端广播却用 ``""`` 算 key，
+    未分类会话收不到任何流式输出 / 运行状态事件。
+    """
+    pid = str(raw or "").strip()
+    if not pid:
+        return ""
+    try:
+        from codeagent.server.webui_api_app import _resolve_project_id
+
+        return _resolve_project_id(pid)
+    except Exception:
+        return pid
+
+
 def create_app():
     import logging as logging_mod
 
@@ -61,7 +80,8 @@ def create_app():
     ws_by_session: dict[str, set] = defaultdict(set)
 
     async def _broadcast_session_event(aid: str, sid: str, payload: dict, pid: str = "") -> None:
-        mkey = _memkey(aid, sid, pid)
+        # 与 WS 注册侧同一套归一化：未分类既可能是 "" 也可能是 "__unassigned__"
+        mkey = _memkey(aid, sid, normalize_session_project_id(pid))
         msg = dict(payload)
         msg.setdefault("session_id", sid)
         msg.setdefault("agent_id", aid)
@@ -279,15 +299,7 @@ def create_app():
 
         内存会话缓存键必须带 project_id，否则跨项目同名 session 会串台。
         """
-        raw = str(body.get("project_id") or "").strip()
-        if not raw:
-            return ""
-        try:
-            from codeagent.server.webui_api_app import _resolve_project_id
-
-            return _resolve_project_id(raw)
-        except Exception:
-            return raw
+        return normalize_session_project_id(body.get("project_id"))
 
     async def api_session_model_stack_get(request: Request) -> JSONResponse:
         """GET /api/ui/session/model-stack?session_id=...&agent_id=...
@@ -520,7 +532,8 @@ def create_app():
         await websocket.accept()
         sid = (websocket.query_params.get("session_id") or "").strip()
         aid = (websocket.query_params.get("agent_id") or "").strip() or "default"
-        pid = (websocket.query_params.get("project_id") or "").strip()
+        # 前端在「未分类」项目下会传 __unassigned__，必须与广播侧归一化一致
+        pid = normalize_session_project_id(websocket.query_params.get("project_id"))
         if sid:
             mkey = _memkey(aid, sid, pid)
             ws_by_session[mkey].add(websocket)
