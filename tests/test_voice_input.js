@@ -5,6 +5,8 @@
  *  P1: voiceResampleToInt16 —— 16k 直通 / 48k→16k 降采样长度与幅值 / 裁剪与量化
  *  P2: voiceInt16ToBase64 —— 小端 16bit 编码，可被服务端 base64 解出同样字节
  *  P3: voiceInsertTranscript —— 光标处插入、自动补空格、替换选区、触发 input 事件
+ *  P4: 录音浮层辅助 —— 时长格式、电平映射、上滑取消判定、提示文案、触屏占位符
+ *  P5: 结构契约 —— body.html 有麦克风按钮、CSS 有浮层/按钮态样式
  */
 'use strict';
 const fs = require('fs');
@@ -108,6 +110,53 @@ function fakeTextarea(value, start, end) {
   const blank = fakeTextarea('keep', 4);
   sb.voiceInsertTranscript(blank, '   ');
   assert(blank.value === 'keep', 'ignores blank transcript');
+}
+
+// ---------- P4: recording overlay helpers ----------
+{
+  assert(sb.voiceFormatDuration(0) === '0:00', 'duration 0ms -> 0:00');
+  assert(sb.voiceFormatDuration(999) === '0:00', 'duration <1s -> 0:00');
+  assert(sb.voiceFormatDuration(1000) === '0:01', 'duration 1s -> 0:01');
+  assert(sb.voiceFormatDuration(59000) === '0:59', 'duration 59s -> 0:59');
+  assert(sb.voiceFormatDuration(60000) === '1:00', 'duration 60s -> 1:00');
+  assert(sb.voiceFormatDuration(61000) === '1:01', 'duration 61s -> 1:01');
+  assert(sb.voiceFormatDuration(-5) === '0:00', 'negative duration -> 0:00');
+
+  assert(sb.voiceLevelFromRms(0) === 0, 'rms 0 -> level 0');
+  assert(sb.voiceLevelFromRms(NaN) === 0, 'NaN rms -> level 0');
+  assert(sb.voiceLevelFromRms(0.01) > 0 && sb.voiceLevelFromRms(0.01) < 1, 'quiet rms -> partial level');
+  assert(sb.voiceLevelFromRms(0.05) > sb.voiceLevelFromRms(0.01), 'level grows with rms');
+  assert(sb.voiceLevelFromRms(0.5) === 1, 'loud rms clamps to 1');
+  assert(sb.voiceLevelFromRms(-0.2) === 0, 'negative rms clamps to 0');
+
+  assert(sb.voiceShouldCancel(-64, 64) === true, 'slide up to threshold cancels');
+  assert(sb.voiceShouldCancel(-90, 64) === true, 'slide past threshold cancels');
+  assert(sb.voiceShouldCancel(-30, 64) === false, 'small upward move does not cancel');
+  assert(sb.voiceShouldCancel(40, 64) === false, 'downward move does not cancel');
+  assert(sb.voiceShouldCancel(-90, 0) === false, 'mouse (threshold 0) never cancels by slide');
+
+  assert(sb.voiceHintText(true).indexOf('上滑取消') >= 0, 'touch hint mentions slide-up cancel');
+  assert(sb.voiceHintText(false).indexOf('Esc') >= 0, 'desktop hint mentions Esc cancel');
+  assert(sb.voicePlaceholder(true).indexOf('麦克风') >= 0, 'touch placeholder mentions mic');
+  assert(sb.voicePlaceholder(false).indexOf('Enter') >= 0, 'desktop placeholder keeps Enter hint');
+}
+
+// ---------- P5: structure contract ----------
+{
+  const HTML = fs.readFileSync(path.join('/home/u2/agent/codeagent/codeagent/web/static', 'body.html'), 'utf8');
+  const CSS = fs.readFileSync(path.join('/home/u2/agent/codeagent/codeagent/web/static', '06d-voice-input.css'), 'utf8');
+  assert(/id="voiceBtn"/.test(HTML), 'body.html has mic button #voiceBtn');
+  assert(/id="voiceBtn"[^>]*hidden/.test(HTML), 'mic button hidden until JS enables it');
+  assert(/class="compose__tool-btn compose__voice-btn"/.test(HTML), 'mic button uses tool-btn styling');
+  assert(HTML.indexOf('voiceBtn') < HTML.indexOf('id="send"'), 'mic button sits before send button');
+  assert(/\.voice-panel\s*\{/.test(CSS), 'css defines .voice-panel overlay');
+  assert(/\.voice-panel__bar\s*\{/.test(CSS), 'css defines waveform bars');
+  assert(/\.voice-panel--cancel\s*\{/.test(CSS), 'css defines cancel state');
+  assert(/\.voice-panel--transcribing\s*\.voice-panel__wave/.test(CSS), 'css hides wave while transcribing');
+  assert(/data-voice-state="recording"/.test(CSS), 'css defines mic recording state');
+  assert(/data-voice-state="transcribing"/.test(CSS), 'css defines mic transcribing state');
+  assert(!/\.voice-input-bar/.test(CSS), 'legacy pill bar css removed');
+  assert(!/\.voice-input-bar/.test(src), 'legacy pill bar js removed');
 }
 
 if (failed) {
