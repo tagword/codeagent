@@ -279,6 +279,12 @@ function handleWsTextDelta(j) {
   if (j.session_id !== sessionId) return;
   updateStreamBubbleText(j.text || '');
   if (typeof markLiveProgressSeen === 'function') markLiveProgressSeen(sessionId);
+  // 流式朗读（06g）：把累计全文喂给朗读控制器，边生成边播报
+  try {
+    window.dispatchEvent(new CustomEvent('ca:text-delta', {
+      detail: { sessionId: j.session_id, text: j.text || '' }
+    }));
+  } catch (_) {}
 }
 
 function handleWsTextDone(j) {

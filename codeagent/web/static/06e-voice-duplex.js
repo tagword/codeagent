@@ -183,6 +183,7 @@ function duplexPlainForTts(raw) {
   var audioEl = null;
   var audioUrl = '';
   var currentPlain = '';
+  var streamCtl = null;        // 流式朗读控制器（06g StreamTts），边生成边播报
   var bargeMs = 0;
   var speakFloor = 0.02;
   var turnTimer = 0;
@@ -351,7 +352,15 @@ function duplexPlainForTts(raw) {
     if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = 0; }
   }
 
+  function stopStreamTts() {
+    if (!streamCtl) return;
+    var c = streamCtl;
+    streamCtl = null;
+    try { c.stop(); } catch (_) {}
+  }
+
   function stopSpeakingAudio() {
+    stopStreamTts();
     if (audioEl) {
       try { audioEl.pause(); audioEl.src = ''; } catch (_) {}
       audioEl.onended = null;
@@ -564,6 +573,10 @@ function duplexPlainForTts(raw) {
     msg.value = text;
     if (typeof saveMsgDraft === 'function') saveMsgDraft();
     beep(880, 0.05);
+    stopStreamTts();
+    stopSpeakingAudio();
+    currentPlain = '';
+    streamCtl = makeStreamCtl(seq);
     setStatus('thinking', duplexStatusLabel('thinking'));
     clearTimers();
     thinkTimer = setTimeout(function () {
@@ -588,7 +601,15 @@ function duplexPlainForTts(raw) {
   }
 
   function onTurnMaybeFinished(seq) {
-    if (!active || seq !== turnSeq || state !== 'thinking') return;
+    if (!active || seq !== turnSeq) return;
+    if (state !== 'thinking' && state !== 'speaking') return;
+    if (streamCtl && streamCtl.hasChunks()) {
+      // 本轮已经在流式朗读（06g）：冲掉剩余文本；播放完成由 ctl.onDone 回到聆听
+      if (streamCtl.isDone()) backToListening();
+      else streamCtl.finish();
+      return;
+    }
+    if (state !== 'thinking') return;
     if (turnTimer) return;
     turnTimer = setTimeout(function () {
       turnTimer = 0;
@@ -601,10 +622,11 @@ function duplexPlainForTts(raw) {
     var d = (ev && ev.detail) || {};
     if (d.sessionId && duplexSid && d.sessionId !== duplexSid) return;
     if (d.cancelled) {
-      if (state === 'thinking') backToListening();
+      stopStreamTts();
+      if (state === 'thinking' || state === 'speaking') backToListening();
       return;
     }
-    if (state !== 'thinking') return;
+    if (state !== 'thinking' && state !== 'speaking') return;
     onTurnMaybeFinished(turnSeq);
   }
 
@@ -621,8 +643,39 @@ function duplexPlainForTts(raw) {
 
   // ---------- TTS 朗读 ----------
 
+  /** 为当前轮建一个流式朗读控制器：text_delta 到的每一句先合成先播，不等全文。 */
+  function makeStreamCtl(seq) {
+    if (typeof StreamTts === 'undefined' || !StreamTts || typeof StreamTts.create !== 'function') return null;
+    return StreamTts.create({
+      onStart: function () {
+        if (!active || seq !== turnSeq) return;
+        if (state !== 'thinking' && state !== 'speaking') return;
+        setStatus('speaking', duplexStatusLabel('speaking'));
+      },
+      onChunk: function (_chunk, soFar) {
+        if (!active || seq !== turnSeq) return;
+        currentPlain = String(soFar || '');
+        renderSub();
+      },
+      onDone: function () {
+        if (!active || seq !== turnSeq) return;
+        if (state === 'speaking' || state === 'thinking') backToListening();
+      }
+    });
+  }
+
+  function onTextDelta(ev) {
+    if (!active) return;
+    var d = (ev && ev.detail) || {};
+    if (d.sessionId && duplexSid && d.sessionId !== duplexSid) return;
+    if (state !== 'thinking' && state !== 'speaking') return;
+    if (!streamCtl) return;
+    streamCtl.feed(d.text || '');
+  }
+
   async function speakReply(seq) {
     if (!active || seq !== turnSeq) return;
+    stopStreamTts();
     var raw = duplexReplyTextFromDom();
     var plain = duplexTruncateForTts(duplexPlainForTts(raw), cfg.ttsMaxChars);
     if (!plain || plain.length < 2) {
@@ -788,12 +841,22 @@ function duplexPlainForTts(raw) {
   window.addEventListener('resize', function () { if (active) placeBar(); });
   window.addEventListener('ca:run-finished', onRunFinished);
   window.addEventListener('ca:run-started', onRunStarted);
+  window.addEventListener('ca:text-delta', onTextDelta);
 
   window.__voiceDuplex = {
     start: startDuplex,
     stop: stopDuplex,
     getState: function () { return state; },
     __setStatus: function (st, text) { setStatus(st, text); },
-    __setSaid: setSaid
+    __setSaid: setSaid,
+    // 自动化测试用：模拟一轮「已发送、等待流式回答」（不真的 POST /api/chat）
+    __beginStreamTurn: function () {
+      turnSeq++;
+      stopSpeakingAudio();
+      currentPlain = '';
+      streamCtl = makeStreamCtl(turnSeq);
+      setStatus('thinking', duplexStatusLabel('thinking'));
+    },
+    __streamFinish: function () { if (streamCtl) streamCtl.finish(); }
   };
 })();

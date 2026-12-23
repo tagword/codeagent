@@ -2,6 +2,19 @@
 
 ## 未发布
 
+### 改进
+
+- **全双工语音改为流式播报（边生成边念，不等全文）**
+  - 新增 `codeagent/web/static/06g-stream-tts.js`（`StreamTts.create`）：按句切分 WS `text_delta` 的累计全文，
+    每切出一句立即 `POST /api/tts` 并排队播放（预取 2 片，按序播）；`finish()` 冲掉最后未成句的剩余文本；
+    单片合成失败回退浏览器 speechSynthesis，不影响后续片
+  - `04-ws-connect.js`：`text_delta` 分发 `ca:text-delta` 窗口事件（`{sessionId, text}`）
+  - `06e-voice-duplex.js`：`thinking` 阶段即接入 `StreamTts`（首句一到就开播 → 状态切 `speaking` → 播完回聆听）；
+    打断 / 结束 / 新一轮 / 自动续跑都会 `stop()`；若本轮无 delta（同步路径）仍走原整段 `speakReply()` 兜底
+  - 首字出声延迟从「生成全文 + 全文合成」降为「首句生成 + 首句合成」
+  - 测试：`tests/test_stream_tts.js`（切片规则 + 控制器顺序播放/中断/失败回退 + 契约）；
+    `check-voice-duplex-ui.py` 新增流式状态机检查（thinking→speaking→回收音循环）
+
 ### 新增
 
 - **助手回复自动朗读（WebUI，协作开发免打字）**
