@@ -4,6 +4,12 @@
 
 ### 改进
 
+- **全双工语音回复改为口语化（为"听"而写）**
+  - `06-chat.js` 在 `origin==='duplex'` 轮次带 `voice_mode: true` 发 `/api/chat`
+  - `api_chat` → `run_chat_turn(voice_mode=...)`：本轮 system 尾部追加 `VOICE_MODE_SUFFIX`
+    （口语短句、禁 Markdown/列表/表格/代码块/路径/URL、3~5 句、问话结尾）；只进本轮 projection，不落历史，打字轮次不受影响
+  - 测试：`tests/test_voice_mode.py`（指令内容 + 注入点 + HTTP 字段链路）、`tests/test_voice_duplex.js`（前端发送 `voice_mode`）
+
 - **输入框打字与全双工语音区分开（不再混用朗读）**
   - 每轮记录来源 `origin`：`submitChatMessage` 捕获 `window.__chatSubmitOrigin`（06e 置 `'duplex'`）→ `window.__chatTurnOrigin`；
     04-ws-connect 的 `ca:run-started` / `ca:run-finished` / `ca:text-delta` 与 06-chat POST 路径都带上 `origin`

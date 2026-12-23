@@ -35,6 +35,21 @@ from codeagent.server import (  # noqa: E402
     tools_for_agent,
 )
 
+# 全双工语音轮次（用户戴耳机/开车听，不看屏幕）的临时输出风格指令。
+# 只追加到本轮 system 尾部（不落历史），避免污染后续打字轮次。
+VOICE_MODE_SUFFIX = """
+
+
+## 语音播报模式
+
+本轮用户是用语音听你的回答（不在看屏幕），回复会被朗读出来。请按"说给他听"来写：
+- 口语化、短句，像打电话聊天；先说结论或可照做的下一步，再补必要细节。
+- 不用任何 Markdown：不要标题、列表、表格、代码块、链接、表情符号、**加粗**、`反引号`。
+- 不要念路径、URL、长串数字/编号、括号补充；文件名只说名字。
+- 通常 3~5 句说完；除非用户明确要求详细。
+- 需要用户确认或选择时，用一句简短问话结尾。
+"""
+
 
 async def run_chat_turn(
     *,
@@ -61,6 +76,7 @@ async def run_chat_turn(
     broadcast_fn: Callable[..., Awaitable[None]] | None = None,
     if_busy: str = "queue",
     forced_skill_suffix: str = "",
+    voice_mode: bool = False,
     with_evidence: bool = False,
 ) -> dict:
     """执行一轮 chat turn（追加 user 消息 → LLM 工具循环 → 合并/持久化）。
@@ -277,6 +293,8 @@ async def run_chat_turn(
         )
         if forced_skill_suffix:
             _skills_suffix = (_skills_suffix or "").rstrip() + forced_skill_suffix
+        if voice_mode:
+            _skills_suffix = (_skills_suffix or "").rstrip() + VOICE_MODE_SUFFIX
         api_msgs = build_api_projection_messages(
             chat_sess.messages,
             skills_suffix=_skills_suffix,

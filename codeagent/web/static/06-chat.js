@@ -66,8 +66,10 @@ async function stopActiveChat() {
   finally { updateComposerButtons(); }
 }
 
-function buildChatRequestBody(requestSid, text, attachmentIds) {
+function buildChatRequestBody(requestSid, text, attachmentIds, origin) {
+  const isVoice = origin === 'duplex';
   return {
+    voice_mode: isVoice || undefined,
     session_id: requestSid, agent_id: agentId, project_id: projectId,
     message: text,
     attachment_ids: attachmentIds.length ? attachmentIds : undefined,
@@ -151,7 +153,7 @@ async function submitChatMessage() {
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildChatRequestBody(requestSid, text, attachmentIds))
+      body: JSON.stringify(buildChatRequestBody(requestSid, text, attachmentIds, submitOrigin))
     });
     const j = await r.json().catch(async () => {
       const respText = await r.text().catch(() => '');

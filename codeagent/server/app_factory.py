@@ -223,6 +223,7 @@ def create_app():
                 emit_ws=True,
                 broadcast_fn=_broadcast_session_event,
                 forced_skill_suffix=_forced_mcp_skill_suffix,
+                voice_mode=bool(body.get("voice_mode")),
                 with_evidence=True,
             )
             if result.get("queued") or result.get("skipped"):

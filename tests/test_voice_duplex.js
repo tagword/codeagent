@@ -198,6 +198,11 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     'ws layer carries turn origin');
   assert(/__chatSubmitOrigin === 'duplex'/.test(CHAT) && /origin: .*submitOrigin/.test(CHAT),
     'chat submit records origin and dispatches it');
+  // 全双工轮次要求后端口语化输出（voice_mode → VOICE_MODE_SUFFIX）
+  assert(/function buildChatRequestBody\(requestSid, text, attachmentIds, origin\)/.test(CHAT),
+    'buildChatRequestBody accepts origin');
+  assert(/voice_mode: isVoice/.test(CHAT) && /buildChatRequestBody\(requestSid, text, attachmentIds, submitOrigin\)/.test(CHAT),
+    'duplex turn sends voice_mode=true');
 }
 
 if (failed) {
