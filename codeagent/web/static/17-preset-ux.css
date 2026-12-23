@@ -285,3 +285,7 @@
 }
 
 /* ---- 卡片传输类型标签（由 JS 内联 style 控制） ---- */
+
+/* 「朗读」面板内的自动朗读开关 */
+.compose-stack-panel .checkbox-row { margin: 0; font-size: 12.5px; }
+.compose-stack-panel .checkbox-row input { accent-color: var(--accent); }

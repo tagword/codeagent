@@ -243,6 +243,9 @@ function appendBubbleTtsBar(col, rawText, opts) {
       toggleBubbleTts(rawText, btn);
     });
     bar.appendChild(btn);
+    // 供自动朗读（06f-auto-speak.js）定位最后一条助手回复
+    col._ttsRawText = rawText;
+    col._ttsBtn = btn;
   }
 
   col.appendChild(bar);

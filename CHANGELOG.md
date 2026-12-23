@@ -4,6 +4,14 @@
 
 ### 新增
 
+- **助手回复自动朗读（WebUI，协作开发免打字）**
+  - 新模块 `codeagent/web/static/06f-auto-speak.js`：助手回复完成（`ca:run-finished`）后自动朗读最后一条回复，
+    复用既有 `toggleBubbleTts()`（`/api/tts` 缓存 + 浏览器 speechSynthesis 兜底 + 气泡播放态）
+  - 「朗读」面板新增「回复完成后自动朗读（免打字）」复选框（`#ttsAutoSpeakChk`，localStorage `oa_tts_auto_speak`，缺省开启）
+  - 取消的轮次不播报；新一轮开始（`ca:run-started`）取消待播并停止当前朗读；全双工语音运行时让位（由 duplex 自己朗读）
+  - `03g-bubble-tts.js` 的 `appendBubbleTtsBar()` 在气泡列上记录 `_ttsRawText` / `_ttsBtn`
+  - 测试：`tests/test_auto_speak.js`、`.codeagent/default/scripts/check-auto-speak-ui.py`（Playwright 拦截 `/api/tts`）
+
 - **全双工语音对话（WebUI，免手 / 行驶场景）**
   - 输入框 dock 新增「语音对话」按钮（`#duplexBtn`）：点一次进入连续对话，之后全程免手——
     VAD 自动断句（尾静音 800ms）→ 火山一句话识别 → 自动发送 → 等回答完成 → MiniMax TTS 自动朗读 → 继续聆听
