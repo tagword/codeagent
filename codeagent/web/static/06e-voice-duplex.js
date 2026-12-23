@@ -10,6 +10,7 @@
                  · thinking/transcribing 期间仍采集：续说的内容留到本轮回答播完后再发
      transcribing POST /api/audio/transcribe（火山一句话识别，复用长按语音输入同一接口）
      thinking     已自动发送，等 run_finished / POST /api/chat 返回
+     thinking     思考期间开口说话（持续 thinkBargeMs）→ 打断当前轮，改说新的
      speaking     POST /api/tts → 播放；播放期间检测到人声（需 echoCancellation）可打断
    Tap 结束按钮 / 再点 dock 按钮 → 退出并释放麦克风。
 
@@ -29,6 +30,7 @@ var DUPLEX_DEFAULT_CFG = {
   maxSegmentMs: 25000,     // 单句最长（超长自动送识别）
   prerollMs: 320,          // 起说前保留的前摇，避免吞掉第一个字
   bargeMs: 420,            // 播放中连续大声多久算打断
+  thinkBargeMs: 500,       // 思考中连续大声多久算打断当前轮（此时没在播报，无需回声消除）
   bargeMinRms: 0.07,       // 打断所需的最低 RMS（绝对下限）
   bargeFloorFactor: 4,     // 打断阈值 = max(bargeMinRms, 播放期噪声底 × 4)
   ttsMaxChars: 1800,       // 朗读截断长度（后端单次上限 ~2000）
@@ -189,6 +191,7 @@ function duplexPlainForTts(raw) {
   var currentPlain = '';
   var streamCtl = null;        // 流式朗读控制器（06g StreamTts），边生成边播报
   var bargeMs = 0;
+  var thinkSpeechMs = 0;
   var speakFloor = 0.02;
   var turnTimer = 0;
   var thinkTimer = 0;
@@ -210,9 +213,9 @@ function duplexPlainForTts(raw) {
       case 'listening': return '直接说话，说完自动发送';
       case 'capturing': return '说完停顿一下即可';
       case 'transcribing': return '正在把你的话转成文字';
-      case 'thinking': return '已发送，等待回答';
+      case 'thinking': return '直接开口说话可打断当前回答';
       case 'waiting': return '当前回答结束后自动发送';
-      case 'speaking': return '直接开口说话可打断';
+      case 'speaking': return echoCancelled ? '直接开口说话可打断' : '点「打断」按钮（或点状态条）可插话';
       default: return '';
     }
   }
@@ -259,7 +262,7 @@ function duplexPlainForTts(raw) {
     barInterrupt.hidden = true;
     barInterrupt.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (state === 'speaking') { stopSpeakingAudio(); backToListening(); }
+      interruptNow();
     });
     acts.appendChild(barInterrupt);
 
@@ -276,6 +279,10 @@ function duplexPlainForTts(raw) {
     acts.appendChild(closeBtn);
 
     bar.appendChild(acts);
+    bar.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      interruptNow();
+    });
     document.body.appendChild(bar);
     return bar;
   }
@@ -317,9 +324,16 @@ function duplexPlainForTts(raw) {
     placeBar();
     bar.hidden = !active;
     bar.setAttribute('data-duplex-state', st || 'off');
-    if (barStatus) barStatus.textContent = text != null ? text : duplexStatusLabel(st);
+    if (barStatus) {
+      var lbl = text != null ? text : duplexStatusLabel(st);
+      if (text == null) {
+        if (st === 'thinking') lbl = '思考中…（直接说话可打断）';
+        else if (st === 'speaking' && !echoCancelled) lbl = '正在回答…（点「打断」插话）';
+      }
+      barStatus.textContent = lbl;
+    }
     renderSub();
-    if (barInterrupt) barInterrupt.hidden = st !== 'speaking';
+    if (barInterrupt) barInterrupt.hidden = st !== 'speaking' && st !== 'thinking';
     if (btn) {
       if (active) btn.setAttribute('data-duplex-state', st || 'on');
       else btn.removeAttribute('data-duplex-state');
@@ -416,6 +430,7 @@ function duplexPlainForTts(raw) {
   function backToListening() {
     if (!active) return;
     clearTimers();
+    thinkSpeechMs = 0;
     stopSpeakingAudio();
     resetBuffers();
     setStatus('listening', duplexStatusLabel('listening'));
@@ -493,6 +508,7 @@ function duplexPlainForTts(raw) {
     // capturing
     segment.push(frame);
     segmentMs += frameMs;
+    if (state === 'thinking') handleThinkingBarge(rms, frameMs);
     var ev = duplexVadFrame(vad, rms, frameMs, cfg);
     if (ev === 'end') {
       finishSegment();
@@ -503,6 +519,46 @@ function duplexPlainForTts(raw) {
       }
       if (pendingText) armMergeFlush();
     }
+  }
+
+  /** 点「打断」/ 点状态条：停掉当前朗读或取消思考中这一轮，回到聆听。 */
+  function interruptNow() {
+    if (state === 'speaking') {
+      stopSpeakingAudio();
+      backToListening();
+      return;
+    }
+    if (state === 'thinking') {
+      cancelCurrentRun();
+      setStatus('listening', duplexStatusLabel('listening'));
+      return;
+    }
+  }
+
+  /** 取消后端正在跑的这一轮（思考中插话用）。 */
+  function cancelCurrentRun() {
+    buzz(10);
+    turnSeq++;            // 当前轮回调作废（流式朗读 / speakReply / 定时器）
+    clearTimers();
+    stopSpeakingAudio();
+    thinkSpeechMs = 0;
+    try {
+      if (typeof stopActiveChat === 'function'
+          && typeof isSessionRunning === 'function' && isSessionRunning(sessionId)) {
+        stopActiveChat();
+      }
+    } catch (_) {}
+  }
+
+  /** 思考中检测到用户持续说话 → 打断当前轮，把正在录的这段当作新的一句。 */
+  function handleThinkingBarge(rms, frameMs) {
+    var thresh = Math.max(cfg.bargeMinRms, vad.noise * cfg.bargeFloorFactor);
+    if (rms > thresh) thinkSpeechMs += frameMs;
+    else thinkSpeechMs = 0;
+    if (thinkSpeechMs < cfg.thinkBargeMs) return;
+    thinkSpeechMs = 0;
+    cancelCurrentRun();
+    setStatus('capturing', '打断当前回答，请说');
   }
 
   function handleSpeakingFrame(rms, frameMs) {
@@ -828,7 +884,8 @@ function duplexPlainForTts(raw) {
     try {
       var track = stream.getAudioTracks && stream.getAudioTracks()[0];
       var st = (track && track.getSettings) ? track.getSettings() : {};
-      echoCancelled = !!st.echoCancellation;
+      // 部分浏览器不上报该字段但实际开了 AEC：只有明确 false 才禁用语音打断
+      echoCancelled = st.echoCancellation !== false;
     } catch (_) { echoCancelled = false; }
 
     try {
@@ -859,6 +916,7 @@ function duplexPlainForTts(raw) {
     cfg = duplexCfg();
     lastSaid = '';
     pendingText = '';
+    thinkSpeechMs = 0;
     vizLevel = 0;
     try { msg.blur(); } catch (_) {}
     try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}

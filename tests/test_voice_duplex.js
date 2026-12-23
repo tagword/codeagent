@@ -88,6 +88,13 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     assert(CFG.endSilenceMs >= 1400, 'endSilenceMs generous enough for mid-sentence pauses');
     assert(CFG.mergeWaitMs > 0, 'merge window configured');
     assert(/pendingText/.test(src) && /armMergeFlush/.test(src), 'merge/pending continuation logic present');
+    // 思考中可直接说话打断 + 打断入口（按钮/状态条）不依赖语音
+    assert(CFG.thinkBargeMs > 0 && CFG.thinkBargeMs <= 800, 'thinkBargeMs configured');
+    assert(/handleThinkingBarge/.test(src) && /cancelCurrentRun/.test(src), 'thinking barge-in implemented');
+    assert(/stopActiveChat/.test(src), 'thinking barge cancels running turn via stopActiveChat');
+    assert(/function interruptNow\b/.test(src) && /bar\.addEventListener\('click'/.test(src),
+      'interrupt via button or tapping status bar');
+    assert(/echoCancellation !== false/.test(src), 'only explicit false disables voice barge-in');
     assert(vs.phase === 'idle' && vs.totalMs === 0 && vs.silenceMs === 0, 'state resets after end');
   }
 
