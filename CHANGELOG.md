@@ -4,6 +4,12 @@
 
 ### 改进
 
+- **全双工语音不再截断句子（听完整一句再发）**
+  - 尾静音阈值 `endSilenceMs` 800ms → 1600ms，句中停顿不再被切成两条
+  - 新增续说合并窗口 `mergeWaitMs`（900ms）：识别结果先进 `pendingText`，窗口内再开口则合并为同一句，窗口结束才自动发送
+  - `transcribing` / `thinking` 期间麦克风继续采集：用户接着说的话不再被静默丢弃，本轮回答播完后自动发出
+  - 测试：`tests/test_voice_duplex.js` 新增「1.2s 停顿不断句」「续说窗口存在」断言
+
 - **全双工语音改为流式播报（边生成边念，不等全文）**
   - 新增 `codeagent/web/static/06g-stream-tts.js`（`StreamTts.create`）：按句切分 WS `text_delta` 的累计全文，
     每切出一句立即 `POST /api/tts` 并排队播放（预取 2 片，按序播）；`finish()` 冲掉最后未成句的剩余文本；
