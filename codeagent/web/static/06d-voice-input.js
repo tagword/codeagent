@@ -341,7 +341,9 @@ function voicePlaceholder(isTouch) {
         body: JSON.stringify({
           audio_base64: audioBase64,
           sample_rate: VOICE_TARGET_RATE,
-          language: 'zh-CN'
+          language: 'zh-CN',
+          audio_llm_id: (typeof getSelectedAudioModel === 'function'
+            ? getSelectedAudioModel() : '') || undefined
         })
       });
       var data = await resp.json().catch(function() { return {}; });

@@ -13,6 +13,8 @@
     提示（触屏「松开发送 · 上滑取消」/ 桌面「松开发送 · Esc 取消」），上滑进入红色取消态，识别中切进度条；
     按钮/浮层全部走主题 token，浅色深色一致；触屏占位符改为「输入消息，或按住麦克风说话」
   - 长按语音仅限未激活输入框（键盘未弹出）：触屏点进输入框后键盘弹出，长按恢复为系统文本选择；识别完成直接发送消息
+  - 语音识别接入模型配置：配置页「音频」分类改名「语音识别」，`/api/audio/transcribe` 优先用选中的 `audio_llm_id` preset
+    （PCM 包 WAV → OpenAI 兼容 `/audio/transcriptions`），未选时回落到火山一句话识别
   - 测试：`tests/test_volc_asr.py`、`tests/test_audio_api.py`、`tests/test_voice_input.js`（含浮层辅助函数与结构契约）
 
 - **会话间消息（session_message）：让一个会话给另一个会话发消息并等它回复**

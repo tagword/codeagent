@@ -14,7 +14,7 @@ let llmDefaultId = '';
 let llmProviderCatalog = [];
 window._llmPresetsCache = [];
 
-var PRESET_USE_TYPE_LABELS = { chat: '对话', image: '生图', vision: '识图', audio: '音频', speech: '朗读', music: '音乐', video_gen: '视频生成' };
+var PRESET_USE_TYPE_LABELS = { chat: '对话', image: '生图', vision: '识图', audio: '语音识别', speech: '朗读', music: '音乐', video_gen: '视频生成' };
 var PRESET_USE_TYPE_ORDER = ['chat', 'vision', 'image', 'audio', 'music', 'video_gen', 'speech'];
 var SELF_HOSTED_PROVIDERS = ['ollama', 'openai_compatible', 'sglang', 'custom'];
 
@@ -22,7 +22,7 @@ var PRESET_BOARD_EMPTY_HINTS = {
   chat: '添加主对话模型（如 DeepSeek、本地 Qwen）',
   vision: '添加识图模型（如 GPT-4o、本地 LLaVA）用于图片附件',
   image: '添加生图模型，供 image_generate 工具调用',
-  audio: '添加音频转写模型（如 Whisper）',
+  audio: '添加语音识别 / 音频转写模型（如 Whisper），供长按语音输入与音频附件使用',
   music: '添加 MiniMax music-2.6 等音乐生成模型',
   video_gen: '添加 Agnes agnes-video-v2.0 等视频生成模型',
   speech: '朗读 preset 供参考；气泡 TTS 优先用 MCP 按量 Key',
@@ -112,7 +112,7 @@ function presetCapabilityHint(providerId, useType) {
   }
   if (ut === 'image') return '将用于 image_generate 工具。';
   if (ut === 'vision') return '将用于 vision_analyze / 发送图片附件。';
-  if (ut === 'audio') return '将用于 audio_transcribe / 发送音频附件。';
+  if (ut === 'audio') return '将用于长按语音输入、audio_transcribe / 发送音频附件。';
   if (ut === 'music') return '将用于 music_generate 工具（当前仅 MiniMax）。';
   if (ut === 'video_gen') return '将用于 video_generate 工具（Agnes agnes-video-v2.0）。';
   if (ut === 'speech') return '供朗读模型参考；气泡 TTS 使用 MCP / 按量 Key。';

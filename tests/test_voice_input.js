@@ -180,6 +180,8 @@ function fakeTextarea(value, start, end) {
     'send reuses submitChatMessage when available');
   assert(/getElementById\('send'\)/.test(src), 'falls back to #send button click');
   assert(/document\.activeElement !== msg/.test(src), 'caret moved to end when textarea unfocused');
+  assert(/audio_llm_id:/.test(src), 'transcribe request carries audio_llm_id (模型配置→语音识别)');
+  assert(/getSelectedAudioModel/.test(src), 'reads the compose audio preset selector');
 }
 
 if (failed) {
