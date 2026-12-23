@@ -204,7 +204,9 @@ const WS_HANDLERS = {
     if (j.session_id) setSessionRunning(j.session_id, true);
     if (webuiSessionsEnabled) refreshSessionList().catch(function() {});
     if (j.session_id === sessionId) {
-      try { window.dispatchEvent(new CustomEvent('ca:run-started', { detail: { sessionId: j.session_id } })); } catch (_) {}
+      try { window.dispatchEvent(new CustomEvent('ca:run-started', {
+        detail: { sessionId: j.session_id, origin: (window.__chatTurnOrigin || 'typed') }
+      })); } catch (_) {}
     }
   },
   run_finished: function (j) {
@@ -222,7 +224,8 @@ const WS_HANDLERS = {
     if (j.session_id === sessionId) {
       try {
         window.dispatchEvent(new CustomEvent('ca:run-finished', {
-          detail: { sessionId: j.session_id, cancelled: !!j.cancelled }
+          detail: { sessionId: j.session_id, cancelled: !!j.cancelled,
+                    origin: (window.__chatTurnOrigin || 'typed') }
         }));
       } catch (_) {}
     }
@@ -282,7 +285,8 @@ function handleWsTextDelta(j) {
   // 流式朗读（06g）：把累计全文喂给朗读控制器，边生成边播报
   try {
     window.dispatchEvent(new CustomEvent('ca:text-delta', {
-      detail: { sessionId: j.session_id, text: j.text || '' }
+      detail: { sessionId: j.session_id, text: j.text || '',
+                origin: (window.__chatTurnOrigin || 'typed') }
     }));
   } catch (_) {}
 }

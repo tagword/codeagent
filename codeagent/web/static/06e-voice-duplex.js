@@ -696,6 +696,7 @@ function duplexPlainForTts(raw) {
     }, cfg.thinkTimeoutMs);
 
     try {
+      try { window.__chatSubmitOrigin = 'duplex'; } catch (_) {}
       var p = (typeof submitChatMessage === 'function') ? submitChatMessage() : null;
       if (!p) { backToListening(); return; }
       if (typeof p.then === 'function') {
@@ -730,6 +731,7 @@ function duplexPlainForTts(raw) {
     if (!active) return;
     var d = (ev && ev.detail) || {};
     if (d.sessionId && duplexSid && d.sessionId !== duplexSid) return;
+    if (d.origin === 'typed') return;   // 浏览器输入框打字的轮次不归全双工管
     if (d.cancelled) {
       stopStreamTts();
       if (state === 'thinking' || state === 'speaking') backToListening();
@@ -743,6 +745,7 @@ function duplexPlainForTts(raw) {
     if (!active) return;
     var d = (ev && ev.detail) || {};
     if (d.sessionId && duplexSid && d.sessionId !== duplexSid) return;
+    if (d.origin === 'typed') return;
     // 自动续跑：正在朗读上一段 → 停掉，回到思考态等最终回答
     if (state === 'speaking') {
       stopSpeakingAudio();
@@ -777,6 +780,7 @@ function duplexPlainForTts(raw) {
     if (!active) return;
     var d = (ev && ev.detail) || {};
     if (d.sessionId && duplexSid && d.sessionId !== duplexSid) return;
+    if (d.origin === 'typed') return;
     if (state !== 'thinking' && state !== 'speaking') return;
     if (!streamCtl) return;
     streamCtl.feed(d.text || '');

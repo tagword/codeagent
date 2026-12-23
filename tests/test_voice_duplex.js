@@ -189,6 +189,15 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
   assert(/typeof submitChatMessage === 'function'/.test(src), 'sends via submitChatMessage');
   assert(/__voiceDuplex/.test(src), 'exposes window.__voiceDuplex for automation');
   assert(/__setSaid/.test(src), 'exposes setSaid for automation');
+
+  // 来源区分：输入框打字(origin=typed) 的轮次不归全双工管
+  assert((src.match(/d\.origin === 'typed'/g) || []).length >= 3,
+    'duplex ignores typed-origin run-started / text-delta / run-finished');
+  assert(/window\.__chatSubmitOrigin = 'duplex'/.test(src), 'duplex marks its own submissions');
+  assert(/__chatTurnOrigin/.test(WS) && /origin: \(window\.__chatTurnOrigin/.test(WS),
+    'ws layer carries turn origin');
+  assert(/__chatSubmitOrigin === 'duplex'/.test(CHAT) && /origin: .*submitOrigin/.test(CHAT),
+    'chat submit records origin and dispatches it');
 }
 
 if (failed) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 自动朗读（06f-auto-speak.js）契约 + 行为回归测试。
- * A1 开关：缺省开启，localStorage '0' 关闭
+ * A1 开关：缺省关闭（打字→文字，语音→全双工），localStorage '1' 开启
  * A2 朗读目标：取最后一条带 _ttsRawText 的助手气泡
  * A3 触发：ca:run-finished 延迟播报；cancelled 不播；run-started 取消待播
  * A4 互斥：全双工运行时不自动朗读
@@ -71,12 +71,12 @@ function makeSandbox(opts) {
 // ── A1 开关 ──
 {
   const s = makeSandbox();
-  assert(s.sandbox.isAutoSpeakEnabled() === true, 'A1 缺省开启');
-  assert(s.chk.checked === true, 'A1 复选框初始勾选');
-  s.chk.checked = false;
+  assert(s.sandbox.isAutoSpeakEnabled() === false, 'A1 缺省关闭');
+  assert(s.chk.checked === false, 'A1 复选框初始未勾选');
+  s.chk.checked = true;
   s.chk._handlers.change();
-  assert(s.store.oa_tts_auto_speak === '0', 'A1 取消勾选写入 localStorage');
-  assert(s.sandbox.isAutoSpeakEnabled() === false, 'A1 关闭后读取为 false');
+  assert(s.store.oa_tts_auto_speak === '1', 'A1 勾选写入 localStorage');
+  assert(s.sandbox.isAutoSpeakEnabled() === true, 'A1 开启后读取为 true');
   const s2 = makeSandbox({ store: { oa_tts_auto_speak: '0' } });
   assert(s2.chk.checked === false, 'A2 关闭态复选框不勾选');
 }
@@ -84,7 +84,7 @@ function makeSandbox(opts) {
 // ── A2 目标：最后一条助手气泡 ──
 {
   const b1 = {}, b2 = {};
-  const s = makeSandbox({ cols: [
+  const s = makeSandbox({ store: { oa_tts_auto_speak: '1' }, cols: [
     { _ttsRawText: '第一条', _ttsBtn: b1 },
     { _ttsRawText: '第二条最终回复', _ttsBtn: b2 },
     {},
@@ -99,7 +99,7 @@ function makeSandbox(opts) {
 // ── A3 取消 / 中断 ──
 {
   const b = {};
-  const s = makeSandbox({ cols: [{ _ttsRawText: '回复', _ttsBtn: b }] });
+  const s = makeSandbox({ store: { oa_tts_auto_speak: '1' }, cols: [{ _ttsRawText: '回复', _ttsBtn: b }] });
   s.fire('ca:run-finished', { cancelled: true });
   s.flush();
   assert(s.spoken.length === 0, 'A3 cancelled 不播报');
@@ -114,7 +114,7 @@ function makeSandbox(opts) {
 // ── A4 全双工互斥 ──
 {
   const b = {};
-  const s = makeSandbox({ cols: [{ _ttsRawText: '回复', _ttsBtn: b }], duplexState: 'listening' });
+  const s = makeSandbox({ store: { oa_tts_auto_speak: '1' }, cols: [{ _ttsRawText: '回复', _ttsBtn: b }], duplexState: 'listening' });
   s.fire('ca:run-finished', { cancelled: false });
   s.flush();
   assert(s.spoken.length === 0, 'A4 duplex 运行时自动朗读让位');
@@ -131,6 +131,18 @@ function makeSandbox(opts) {
   s.fire('ca:run-finished', { cancelled: false });
   s.flush();
   assert(s.spoken.length === 0, 'A5 关闭后不自动朗读');
+}
+
+// ── A7 来源区分：打字(typed) 才走本模块；全双工(duplex) 一律让位 ──
+{
+  const b = {};
+  const s = makeSandbox({ store: { oa_tts_auto_speak: '1' }, cols: [{ _ttsRawText: '回复', _ttsBtn: b }] });
+  s.fire('ca:run-finished', { cancelled: false, origin: 'duplex' });
+  s.flush();
+  assert(s.spoken.length === 0, 'A7 origin=duplex 时自动朗读让位');
+  s.fire('ca:run-finished', { cancelled: false, origin: 'typed' });
+  s.flush();
+  assert(s.spoken.length === 1, 'A7 origin=typed 且开关开启时自动朗读');
 }
 
 // ── A6 结构契约 ──

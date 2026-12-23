@@ -1,9 +1,11 @@
-/* 自动朗读（auto-speak）—— 助手回复完成后自动播报，协作开发时免打字。
+/* 自动朗读（auto-speak）—— 输入框打字的回复完成后自动播报（默认关闭）。
  *
- * 设置：localStorage 'oa_tts_auto_speak' = '1' | '0'（缺省开启），入口在「朗读」面板的复选框。
+ * 路径区分：
+ *   - 输入框打字（origin='typed'）→ 文字回复，默认不朗读（想听在「朗读」面板勾选）
+ *   - 全双工语音（origin='duplex'）→ 由 06e 自己边生成边播报，本文件一律让位
+ * 设置：localStorage 'oa_tts_auto_speak' = '1' | '0'（缺省关闭），入口在「朗读」面板的复选框。
  * 触发：window 'ca:run-finished'（04-ws-connect.js / 06-chat.js 派发）→ 取最后一条助手气泡 → 复用
  *       toggleBubbleTts()（沿用现有 /api/tts 缓存、浏览器 speechSynthesis 兜底、气泡播放态）。
- * 互斥：全双工语音（06e）运行时由 duplex 自己朗读，此处让位。
  * 打断：'ca:run-started'（新一轮开始）时取消待播并停掉当前朗读。
  */
 
@@ -15,10 +17,9 @@ var _autoSpeakGen = 0;
 function isAutoSpeakEnabled() {
   try {
     var v = localStorage.getItem(AUTO_SPEAK_STORAGE_KEY);
-    if (v === null) return true;   // 缺省开启
-    return v === '1';
+    return v === '1';   // 缺省关闭（打字→文字，语音→全双工）
   } catch (_) {
-    return true;
+    return false;
   }
 }
 
@@ -53,7 +54,7 @@ function lastAgentTtsCol() {
 
 function autoSpeakLastReply() {
   if (!isAutoSpeakEnabled()) return false;
-  if (autoSpeakDuplexActive()) return false;
+  if (autoSpeakDuplexActive()) return false;   // 全双工接管朗读
   if (typeof toggleBubbleTts !== 'function') return false;
   var col = lastAgentTtsCol();
   if (!col) return false;
@@ -76,6 +77,7 @@ function cancelAutoSpeakTimer() {
 
 function scheduleAutoSpeak(detail) {
   cancelAutoSpeakTimer();
+  if (detail && detail.origin === 'duplex') return;   // 全双工自己播报
   if (!isAutoSpeakEnabled()) return;
   if (detail && detail.cancelled) return;
   var gen = _autoSpeakGen;

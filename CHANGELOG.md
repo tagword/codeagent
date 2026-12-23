@@ -4,6 +4,13 @@
 
 ### 改进
 
+- **输入框打字与全双工语音区分开（不再混用朗读）**
+  - 每轮记录来源 `origin`：`submitChatMessage` 捕获 `window.__chatSubmitOrigin`（06e 置 `'duplex'`）→ `window.__chatTurnOrigin`；
+    04-ws-connect 的 `ca:run-started` / `ca:run-finished` / `ca:text-delta` 与 06-chat POST 路径都带上 `origin`
+  - 输入框打字 → 只出文字：`06f-auto-speak.js` 缺省改为**关闭**（checkbox 文案改为「打字回复自动朗读（默认关；全双工自带播报）」），想听再勾选
+  - 全双工（`origin='duplex'`）→ 由 06e 自己流式播报；`06e` 的三个事件处理器遇到 `origin==='typed'` 直接忽略，打字轮次不再被全双工接管/朗读
+  - 测试：`tests/test_auto_speak.js` 改为缺省关 + 新增 `origin=duplex` 让位 / `origin=typed` 朗读断言；`tests/test_voice_duplex.js` 新增来源区分契约断言
+
 - **全双工语音：思考中也能直接说话插话，打断不再只靠按钮**
   - `thinking` 状态检测到持续说话（`thinkBargeMs` 500ms，此时还没播报、不受回声消除限制）→
     `cancelCurrentRun()` 取消当前轮（`stopActiveChat` + 作废回调），把正在录的这段作为新的一句发送

@@ -88,6 +88,10 @@ function buildChatRequestBody(requestSid, text, attachmentIds) {
 }
 
 async function submitChatMessage() {
+  // 来源标记：全双工语音发起时由 06e 置 window.__chatSubmitOrigin='duplex'（消费一次）
+  const submitOrigin = (window.__chatSubmitOrigin === 'duplex') ? 'duplex' : 'typed';
+  try { window.__chatSubmitOrigin = ''; } catch (_) {}
+  try { window.__chatTurnOrigin = submitOrigin; } catch (_) {}
   // 运行中且无输入 → 停止；有输入 → 注入队列（不停止）
   if (isSessionRunning(sessionId) && !composeHasSendPayload()) {
     await stopActiveChat();
@@ -226,7 +230,8 @@ async function submitChatMessage() {
     window._lastAccumulatedUsage = j.accumulated_usage || null;
     try {
       window.dispatchEvent(new CustomEvent('ca:run-finished', {
-        detail: { sessionId: replySid, cancelled: !!j.cancelled }
+        detail: { sessionId: replySid, cancelled: !!j.cancelled,
+                  origin: replySid === requestSid ? submitOrigin : 'typed' }
       }));
     } catch (_) {}
   } catch (e) {
