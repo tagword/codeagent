@@ -2,6 +2,19 @@
 
 ## 未发布
 
+### 新增
+
+- **会话间消息（session_message）：让一个会话给另一个会话发消息并等它回复**
+  - 新工具 `session_list` / `session_message` / `session_status` / `session_cancel`（同一 agent、任意 project，含未分类）
+  - 执行载体是目标会话自己的 `run_chat_turn`：复用其历史/规则/工作区，WS 可见、可停止、可压缩、持久化
+  - 返回结构化结果：`status(done|error|timeout|running|cancelled|busy|rejected)` + `reply` + `tools_used` + `rounds`
+    + `usage` + `duration_ms` + `incomplete` + `call_id`；`wait_seconds` 超时不打断目标（`keep`）或 `on_timeout=cancel`
+  - 安全约束：`chat_ctx` 识别调用方、`session_call_chain` 防环（self / cycle / 深度 2）、并发上限、目标忙返回 `busy`、
+    嵌套 turn 用 `contextvars.copy_context()` 隔离（避免外层上下文被 finally 清空）、`CODEAGENT_SESSION_CALL_DISABLED` kill switch
+  - 新增模块：`seed/integrations/session_bus.py`、`seed_tools/session_tools.py`、`codeagent/runtime/{session_scope,session_call,session_bus}.py`
+  - 测试：`tests/test_session_messaging.py`（24）、`seed/tests/test_session_bus.py`（4）
+  - 设计文档：`docs/session-messaging.md`
+
 ### 修复
 
 - **未分类会话收不到 WS 实时事件（流式输出 / 运行状态 / 停止反馈）**

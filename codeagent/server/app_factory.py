@@ -11,28 +11,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+# 归一化实现已下沉到 runtime（session_call / session_bus 也要用同一套规则）；
+# 这里保留同名 re-export，历史调用点不变。
+from codeagent.runtime.session_scope import normalize_session_project_id  # noqa: F401
+
 # KaTeX 字体路由：只允许安全文件名，杜绝路径穿越与非 woff2 扩展名。
 _KATEX_FONT_RE = re.compile(r"^/katex-fonts/([A-Za-z0-9_\-]+\.woff2)$")
 
 logger = logging.getLogger(__name__)
 
 
-def normalize_session_project_id(raw: Any) -> str:
-    """归一化客户端传来的 project_id：``__unassigned__`` → ``""``。
-
-    WS 注册表 key 与内存会话缓存 key 必须一致（「未分类」= 空串）。
-    否则前端用 ``__unassigned__`` 注册 WS，服务端广播却用 ``""`` 算 key，
-    未分类会话收不到任何流式输出 / 运行状态事件。
-    """
-    pid = str(raw or "").strip()
-    if not pid:
-        return ""
-    try:
-        from codeagent.server.webui_api_app import _resolve_project_id
-
-        return _resolve_project_id(pid)
-    except Exception:
-        return pid
 
 
 def create_app():
@@ -656,6 +644,14 @@ def create_app():
                     logger.exception("cron scheduler startup failed: %s", exc)
         except Exception as exc:
             logger.exception("cron scheduler startup failed: %s", exc)
+        # ── 会话间消息总线：session_message 工具的执行实现 ──
+        try:
+            from codeagent.runtime.session_bus import CodeAgentSessionBus
+            from seed.integrations.session_bus import register_session_bus
+
+            register_session_bus(CodeAgentSessionBus(broadcast_fn=_broadcast_session_event))
+        except Exception as exc:
+            logger.warning("session bus registration failed: %s", exc)
         yield
         try:
             from seed.core._session_cache import cancel_all_active_chats
@@ -663,6 +659,12 @@ def create_app():
             n = cancel_all_active_chats()
             if n:
                 logger.info("shutdown: signalled %s active chat(s) to stop", n)
+        except Exception:
+            pass
+        try:
+            from seed.integrations.session_bus import register_session_bus
+
+            register_session_bus(None)
         except Exception:
             pass
         try:

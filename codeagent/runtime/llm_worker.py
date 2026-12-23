@@ -98,6 +98,9 @@ class LLMWorker:
         )
 
         set_active_llm_session(mkey)
+        from seed.core.agent_context import set_active_chat_ctx
+
+        _chat_ctx_token = set_active_chat_ctx(aid, self.project_id or "", sid)
         try:
             reply, meta, tools_used, tool_trace, loop_meta = asyncio.run(
                 run_llm_tool_loop(
@@ -130,4 +133,8 @@ class LLMWorker:
             return f"[LLM error] {e}", {"agent_id": aid, "error": str(e)}
         finally:
             set_active_llm_session(None)
+            if _chat_ctx_token is not None:
+                from seed.core.agent_context import reset_active_chat_ctx
+
+                reset_active_chat_ctx(_chat_ctx_token)
 

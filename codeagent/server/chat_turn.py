@@ -119,6 +119,7 @@ async def run_chat_turn(
     _run_mkey = _memkey(agent_id, session_id, project_id)
     _cancel_token = None
     emitter_token = None
+    _chat_ctx_token = None
 
     try:
         # ── 同 session 并发注入 ──
@@ -216,6 +217,10 @@ async def run_chat_turn(
 
         set_active_llm_session(f"{agent_id}::{session_id}")
         set_active_agent_id(agent_id)
+        from seed.core.agent_context import set_active_chat_ctx
+
+        # 当前会话身份（session_message 工具据此识别调用方；用 token 以便嵌套 turn 还原）
+        _chat_ctx_token = set_active_chat_ctx(agent_id, project_id, session_id)
         _vision_preset = vision_llm_id or None
         if _vision_preset == MCP_VISION_SENTINEL:
             _vision_preset = None
@@ -885,6 +890,8 @@ async def run_chat_turn(
                 "accumulated_usage": _acc,
                 "model": _model_name,
                 "cancelled": bool(_run_was_cancelled),
+                "stopped_reason": _loop_meta.get("stopped_reason") or "",
+                "rounds": int(_loop_meta.get("rounds") or 0),
             }
         except LLMError:
             with contextlib.suppress(Exception):
@@ -894,6 +901,11 @@ async def run_chat_turn(
             set_active_llm_session(None)
             set_active_project_episodic(False)
             clear_active_project_workspace()
+            if _chat_ctx_token is not None:
+                with contextlib.suppress(Exception):
+                    from seed.core.agent_context import reset_active_chat_ctx
+
+                    reset_active_chat_ctx(_chat_ctx_token)
             if emitter_token:
                 with contextlib.suppress(Exception):
                     reset_chat_event_emitter(emitter_token)
