@@ -30,7 +30,7 @@ var DUPLEX_DEFAULT_CFG = {
   maxSegmentMs: 25000,     // 单句最长（超长自动送识别）
   prerollMs: 320,          // 起说前保留的前摇，避免吞掉第一个字
   bargeMs: 420,            // 播放中连续大声多久算打断
-  thinkBargeMs: 500,       // 思考中连续大声多久算打断当前轮（此时没在播报，无需回声消除）
+  thinkBargeMs: 400,       // 思考中连续说话多久算打断当前轮（此时没在播报，无需回声消除）
   bargeMinRms: 0.07,       // 打断所需的最低 RMS（绝对下限）
   bargeFloorFactor: 4,     // 打断阈值 = max(bargeMinRms, 播放期噪声底 × 4)
   ttsMaxChars: 1800,       // 朗读截断长度（后端单次上限 ~2000）
@@ -552,7 +552,8 @@ function duplexPlainForTts(raw) {
 
   /** 思考中检测到用户持续说话 → 打断当前轮，把正在录的这段当作新的一句。 */
   function handleThinkingBarge(rms, frameMs) {
-    var thresh = Math.max(cfg.bargeMinRms, vad.noise * cfg.bargeFloorFactor);
+    // 思考中没在播报，用与 VAD 起说相同的阈值即可（不必等到"播放期打断"那么大声）
+    var thresh = Math.max(cfg.minThresh, vad.noise * cfg.noiseFactor);
     if (rms > thresh) thinkSpeechMs += frameMs;
     else thinkSpeechMs = 0;
     if (thinkSpeechMs < cfg.thinkBargeMs) return;
@@ -969,6 +970,16 @@ function duplexPlainForTts(raw) {
       streamCtl = makeStreamCtl(turnSeq);
       setStatus('thinking', duplexStatusLabel('thinking'));
     },
-    __streamFinish: function () { if (streamCtl) streamCtl.finish(); }
+    __streamFinish: function () { if (streamCtl) streamCtl.finish(); },
+    // 自动化测试用：直接灌合成电平帧走真实 onFrame 路径
+    __feedLevel: function (level, ms) {
+      var total = Math.max(1, Math.round(captureRate * ms / 1000));
+      for (var off = 0; off < total; off += CFRAME) {
+        var len = Math.min(CFRAME, total - off);
+        var buf = new Float32Array(len);
+        for (var i = 0; i < len; i++) buf[i] = level;
+        onFrame(buf);
+      }
+    }
   };
 })();
