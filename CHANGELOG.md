@@ -50,6 +50,25 @@
     WS 注册、广播、`_resolve_session_project_id` 三处共用同一函数
   - 回归测试：`tests/test_ws_unassigned_project_id.py`
 
+- **长会话中途压缩后 WS 报错 `Messages with role 'tool' must be a response to a preceding message with 'tool_calls'`**
+  - 现象：对话跑到中途（触发 mid-loop 上下文压缩）后，下一次请求持续 400，会话卡死
+  - 根因（两处叠加）：
+    1. mid-loop 压缩后 `api_msgs` 被重建成 `[sys]+recent`，长度变了，原 `n_before_llm` 索引失效 →
+       `merge_llm_tail_into_full` 把本轮已落盘的消息又追加一遍，历史整段重复
+    2. 压缩切点落在 `tool` 消息上（`persist_compact_summary` 直接写在边界消息）→ 下次投影以无主
+       `tool` 消息开头；旧 `_clean_orphaned_tool_results` 只看「该 id 在全局是否存在」，
+       重复副本里恰好有同 id 的 assistant 调用 → 孤儿 tool 漏过清洗
+  - 修复（seed `agent_runtime.py` + `chat_turn.py`）：
+    - `trim_already_persisted_tail`：按消息身份（role / tool_call_id / tool_calls / content）裁掉
+      与已落盘尾部重叠的 tail；mid-loop 持久化路径同样调用
+    - `persist_compact_summary` / 投影：边界若为 `tool` 回退到发起调用的 `assistant`，投影开头残留的
+      无主 `tool` 一律剔除
+    - `_clean_orphaned_tool_results` / `_clean_orphaned_tool_calls`：改为「只看紧邻的连续 tool 块」，
+      不再用全局 id 集合
+  - 存量修复：`.codeagent/default/scripts/repair_session_dups.py` 扫描并清理 65 个受影响会话（去重重复块 + 把 `_compact_summary`
+    从 tool 挪回 assistant，原文件留 `.bak-predupfix`）
+  - 回归测试：`seed/tests/test_orphan_tool_and_tail_merge.py`（8 项）
+
 ## 1.2.16 (2026-12-11)
 
 ### 修复

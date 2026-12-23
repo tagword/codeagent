@@ -90,6 +90,7 @@ async def run_chat_turn(
         resolve_compact_trigger_tokens,
         run_llm_tool_loop,
         strip_ephemeral_message_fields,
+        trim_already_persisted_tail,
     )
     from seed.core.chat_events import (
         reset_chat_cancel_checker,
@@ -390,6 +391,9 @@ async def run_chat_turn(
                         )
                     )
                 ]
+                # mid-loop compact 后 api_msgs 是被重建的 [sys]+recent，按索引切出的
+                # tail 会包含本轮已落盘的消息 → 按身份重叠裁掉前缀，避免重复落盘。
+                new_tail = trim_already_persisted_tail(chat_sess.messages, new_tail)
                 if new_tail:
                     rest = new_tail
                     if rest:
