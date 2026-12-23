@@ -136,6 +136,148 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
   }
 }
 
+// ---------- D2b: duplexVoicingScore —— 「响」≠「人声」（咳嗽不打断） ----------
+{
+  const RATE = 16000;
+  const F = 128;
+  const N = 2048;
+  function sine(freq, amp) {
+    const a = new Float32Array(N);
+    for (let i = 0; i < N; i++) a[i] = amp * Math.sin(2 * Math.PI * freq * i / RATE);
+    return a;
+  }
+  function noise(amp, decay) {
+    const a = new Float32Array(N);
+    let s = 12345;
+    for (let i = 0; i < N; i++) {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      const r = (s / 0x7fffffff) * 2 - 1;
+      const env = decay ? Math.exp(-i / (N / 6)) : 1;
+      a[i] = amp * r * env;
+    }
+    return a;
+  }
+  const v200 = sb.duplexVoicingScore(sine(180, 0.3), RATE);
+  const v300 = sb.duplexVoicingScore(sine(300, 0.3), RATE);
+  assert(v200 >= CFG.voicedMin && v200 > 0.6, 'voiced sine 180Hz scores high (' + v200.toFixed(3) + ')');
+  assert(v300 >= CFG.voicedMin && v300 > 0.6, 'voiced sine 300Hz scores high (' + v300.toFixed(3) + ')');
+  const nz = sb.duplexVoicingScore(noise(0.3, false), RATE);
+  assert(nz < CFG.voicedMin, 'white noise scores below voicedMin (' + nz.toFixed(3) + ')');
+  const cough = sb.duplexVoicingScore(noise(0.4, true), RATE);
+  assert(cough < CFG.voicedMin, 'cough-like decaying burst scores below voicedMin (' + cough.toFixed(3) + ')');
+  assert(sb.duplexVoicingScore(new Float32Array(N), RATE) === 0, 'silence scores 0');
+  assert(sb.duplexVoicingScore(new Float32Array(N).fill(0.2), RATE) === 0, 'DC offset does not count as voice');
+  assert(CFG.voicedMin > 0 && CFG.minVoicedMs > 0, 'voicing thresholds configured');
+
+  // 结构：只有 voiced 帧才累计打断时长（播放期 / 思考期都是）
+  assert(/bargeWindow\(bargeWin, voiced && rms > thresh, frameMs, cfg\)/.test(src),
+    'speaking barge uses sliding window of speech-like loud frames');
+  assert(/bargeWindow\(thinkWin, voiced && rms > thresh, frameMs, cfg\)/.test(src),
+    'thinking barge uses sliding window too');
+  assert(/duplexSpeechLike\(frame, captureRate, cfg\)/.test(src), 'onFrame gates on speech-like frames');
+  assert(CFG.bargeWindowMs >= CFG.bargeMs * 1.5, 'barge needs sustained speech in a wider window');
+
+  // VAD：够长但不像人声的段（咳嗽/关门）→ discard，不送识别
+  {
+    const vs = sb.duplexNewVadState();
+    assert(sb.duplexVadFrame(vs, 0.08, F, CFG, false) === 'start', 'loud non-voiced frame starts');
+    for (let i = 0; i < 12; i++) sb.duplexVadFrame(vs, 0.08, F, CFG, false);
+    let done = '';
+    for (let i = 0; i < Math.ceil(CFG.endSilenceMs / F) + 3; i++) {
+      const e = sb.duplexVadFrame(vs, 0.002, F, CFG, false);
+      if (e === 'end' || e === 'discard') { done = e; break; }
+    }
+    assert(done === 'discard', 'loud noise segment (never voiced) is discarded');
+  }
+  // 真人声（voiced=true）同样时长 → end
+  {
+    const vs = sb.duplexNewVadState();
+    sb.duplexVadFrame(vs, 0.08, F, CFG, true);
+    for (let i = 0; i < 12; i++) sb.duplexVadFrame(vs, 0.08, F, CFG, true);
+    let done = '';
+    for (let i = 0; i < Math.ceil(CFG.endSilenceMs / F) + 3; i++) {
+      const e = sb.duplexVadFrame(vs, 0.002, F, CFG, false);
+      if (e === 'end' || e === 'discard') { done = e; break; }
+    }
+    assert(done === 'end', 'voiced speech segment ends normally');
+  }
+  // 有长度但浊音不足（只有一帧）→ discard
+  {
+    const vs = sb.duplexNewVadState();
+    sb.duplexVadFrame(vs, 0.08, F, CFG, true);
+    for (let i = 0; i < 10; i++) sb.duplexVadFrame(vs, 0.08, F, CFG, false);
+    let done = '';
+    for (let i = 0; i < Math.ceil(CFG.endSilenceMs / F) + 3; i++) {
+      const e = sb.duplexVadFrame(vs, 0.002, F, CFG, false);
+      if (e === 'end' || e === 'discard') { done = e; break; }
+    }
+    assert(done === 'discard', 'segment with too little voicing is discarded');
+  }
+}
+
+// ---------- D2c: duplexMidFrac / duplexSpeechLike —— 发动机轰鸣不算人声 ----------
+{
+  const RATE = 16000;
+  const N = 2048;
+  function harm(f0, nh, decay, amp) {
+    const a = new Float32Array(N);
+    let norm = 0;
+    for (let k = 1; k <= nh; k++) norm += Math.pow(k, -decay);
+    for (let i = 0; i < N; i++) {
+      let s = 0;
+      for (let k = 1; k <= nh; k++) s += Math.pow(k, -decay) * Math.sin(2 * Math.PI * f0 * k * i / RATE);
+      a[i] = amp * s / norm;
+    }
+    return a;
+  }
+  function noise(amp, decay) {
+    const a = new Float32Array(N);
+    let s = 12345;
+    for (let i = 0; i < N; i++) {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      const r = (s / 0x7fffffff) * 2 - 1;
+      a[i] = amp * r * (decay ? Math.exp(-i / (N / 6)) : 1);
+    }
+    return a;
+  }
+  // 近似人声：180Hz 基频 + 谐波（共振峰区有能量）
+  const speech = harm(180, 8, 0.8, 0.3);
+  assert(sb.duplexVoicingScore(speech, RATE) >= CFG.voicedMin, 'speech-like: voiced');
+  assert(sb.duplexMidFrac(speech, RATE) >= 0.3, 'speech-like: midFrac high (' + sb.duplexMidFrac(speech, RATE).toFixed(2) + ')');
+  assert(sb.duplexSpeechLike(speech, RATE, CFG) === true, 'speech-like passes');
+  // 发动机轰鸣：90Hz 谐波堆 —— 自相关很高（"像浊音"），但能量全在低频
+  const engine = harm(90, 12, 1.0, 0.3);
+  assert(sb.duplexVoicingScore(engine, RATE) >= CFG.voicedMin, 'engine rumble is periodic (voicing high)');
+  assert(sb.duplexMidFrac(engine, RATE) < CFG.midFracMin,
+    'engine rumble midFrac below gate (' + sb.duplexMidFrac(engine, RATE).toFixed(2) + ')');
+  assert(sb.duplexSpeechLike(engine, RATE, CFG) === false, 'engine rumble rejected');
+  assert(sb.duplexSpeechLike(harm(75, 12, 1.0, 0.3), RATE, CFG) === false, 'engine 75Hz rejected');
+  // 咳嗽 / 白噪声 / 静音 / DC
+  assert(sb.duplexSpeechLike(noise(0.4, true), RATE, CFG) === false, 'cough rejected');
+  assert(sb.duplexSpeechLike(noise(0.3, false), RATE, CFG) === false, 'white noise rejected');
+  assert(sb.duplexSpeechLike(new Float32Array(N), RATE, CFG) === false, 'silence rejected');
+  assert(sb.duplexSpeechLike(new Float32Array(N).fill(0.2), RATE, CFG) === false, 'DC rejected');
+  // 纯正弦（假麦克风/电流声）没有共振峰能量 → 不算人声
+  const sine = new Float32Array(N);
+  for (let i = 0; i < N; i++) sine[i] = 0.3 * Math.sin(2 * Math.PI * 180 * i / RATE);
+  assert(sb.duplexSpeechLike(sine, RATE, CFG) === false, 'pure low sine rejected (no mid band)');
+
+  // 稳态噪声（发动机）：录满 maxUnvoicedMs 仍无语音帧 → discard，不送识别
+  {
+    const F = 128;
+    const vs = sb.duplexNewVadState();
+    assert(sb.duplexVadFrame(vs, 0.12, F, CFG, false) === 'start', 'steady hum starts');
+    let ev = 'collect';
+    let steps = 0;
+    for (; steps < Math.ceil(CFG.maxUnvoicedMs / F) + 3; steps++) {
+      ev = sb.duplexVadFrame(vs, 0.12, F, CFG, false);
+      if (ev === 'discard') break;
+    }
+    assert(ev === 'discard', 'steady non-speech noise discarded after maxUnvoicedMs');
+    assert(vs.noise >= 0.06, 'noise floor raised after steady-noise discard');
+  }
+}
+
 // ---------- D3: duplexTruncateForTts ----------
 {
   const short = '你好世界';
@@ -203,6 +345,44 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     'buildChatRequestBody accepts origin');
   assert(/voice_mode: isVoice/.test(CHAT) && /buildChatRequestBody\(requestSid, text, attachmentIds, submitOrigin\)/.test(CHAT),
     'duplex turn sends voice_mode=true');
+}
+
+// ---------- D6: 候选打断——无意义的内容不该打断 agent ----------
+{
+  const M = sb.duplexIsMeaningful;
+  assert(typeof M === 'function', 'duplexIsMeaningful exported');
+  // 无意义 → false（忽略，继续干活）
+  ['', '   ', '。', '？！', '嗯', '嗯嗯', '嗯嗯嗯', '啊', '啊哦', '咳咳', '哈哈', '嗯哼', '呃……', '哦'].forEach((t) => {
+    assert(M(t) === false, 'meaningless: ' + JSON.stringify(t));
+  });
+  // 有意义 → true（真的打断）
+  ['停', '停一下', '换个话题', '打开空调', '不要念了', '等一下', 'go back', '关'].forEach((t) => {
+    assert(M(t) === true, 'meaningful: ' + JSON.stringify(t));
+  });
+
+  // 结构契约：先候选、后判定；无意义恢复、有意义才取消本轮
+  assert(/bargeCand = \{ prev: 'speaking' \}/.test(src), 'speaking barge becomes a candidate first');
+  assert(/bargeCand = \{ prev: 'thinking' \}/.test(src), 'thinking barge becomes a candidate first');
+  assert(/function pausePlayback\(\)/.test(src) && /function resumePlayback\(\)/.test(src),
+    'playback pause/resume for candidate barge');
+  assert(/function resolveBargeCandidate\(text\)/.test(src), 'candidate resolved after ASR');
+  assert(/function duplexIsMeaningful\(text\)/.test(src), 'meaningful gate called on ASR text');
+  // handleSpeakingFrame 里不再立刻 stopSpeakingAudio（改成 pausePlayback）
+  const hsf = src.slice(src.indexOf('function handleSpeakingFrame'), src.indexOf('function concatFrames'));
+  assert(!/stopSpeakingAudio\(\)/.test(hsf), 'speaking barge no longer stops playback immediately');
+  assert(/pausePlayback\(\)/.test(hsf), 'speaking barge pauses playback');
+  // 取消本轮只发生在 resolveBargeCandidate 的有意义分支
+  const thr = src.slice(src.indexOf('function handleThinkingBarge'), src.indexOf('function handleSpeakingFrame'));
+  assert(!/cancelCurrentRun\(\)/.test(thr), 'thinking barge does not cancel before ASR');
+  const rbc = src.slice(src.indexOf('function resolveBargeCandidate'), src.indexOf('function abandonBargeCandidateRestore'));
+  assert(/if \(!duplexIsMeaningful\(text\)\)/.test(rbc) && /cancelCurrentRun\(\)/.test(rbc),
+    'resolveBargeCandidate cancels only meaningful interruptions');
+  // 短噪声被 discard 时也要恢复原状态
+  assert(/if \(bargeCand\) \{[\s\S]{0,120}abandonBargeCandidateRestore\(candD\)/.test(src),
+    'discarded candidate restores previous state');
+  // 06g 支持 pause/resume
+  const STTS = fs.readFileSync(path.join(DIR, '06g-stream-tts.js'), 'utf8');
+  assert(/pause: pause/.test(STTS) && /resume: resume/.test(STTS), 'StreamTts exposes pause/resume');
 }
 
 if (failed) {

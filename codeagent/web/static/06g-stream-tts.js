@@ -8,6 +8,7 @@
  *   var ctl = StreamTts.create({ onStart, onChunk, onDone, onError, maxChunk });
  *   ctl.feed(fullTextSoFar);   // 收到 text_delta（累计全文）就喂进来
  *   ctl.finish(finalText?);    // 本轮结束：冲掉剩余文本（不传则用最后一次 feed 的全文）
+ *   ctl.pause() / ctl.resume() // 候选打断期间先暂停（识别后若无意义 → 接着播）
  *   ctl.stop();                // 打断 / 退出 / 新一轮
  *
  * 切句规则（streamTtsFindCut）：
@@ -81,6 +82,8 @@ function StreamTtsCreate(opts) {
   var currentAudio = null;
   var currentUrl = '';
   var spokenParts = [];
+  var paused = false;
+  var pauseWaiters = [];
 
   function plain(raw) {
     var t = String(raw || '');
@@ -177,7 +180,42 @@ function StreamTtsCreate(opts) {
     }
   }
 
+  function waitResume() {
+    if (!paused) return Promise.resolve();
+    return new Promise(function (res) { pauseWaiters.push(res); });
+  }
+
+  function pause() {
+    if (stopped || paused) return;
+    paused = true;
+    if (currentAudio) { try { currentAudio.pause(); } catch (_) {} }
+    if (window.speechSynthesis && window.speechSynthesis.pause) {
+      try { window.speechSynthesis.pause(); } catch (_) {}
+    }
+  }
+
+  function resume() {
+    if (stopped || !paused) return;
+    paused = false;
+    if (currentAudio) {
+      try {
+        var p = currentAudio.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (_) {}
+    }
+    if (window.speechSynthesis && window.speechSynthesis.resume) {
+      try { window.speechSynthesis.resume(); } catch (_) {}
+    }
+    var ws = pauseWaiters; pauseWaiters = [];
+    for (var i = 0; i < ws.length; i++) { try { ws[i](); } catch (_) {} }
+  }
+
   function playBlob(blob) {
+    if (!paused) return playBlobNow(blob);
+    return waitResume().then(function () { if (stopped) return; return playBlobNow(blob); });
+  }
+
+  function playBlobNow(blob) {
     return new Promise(function (resolve) {
       cleanupAudio();
       var url = URL.createObjectURL(blob);
@@ -304,6 +342,8 @@ function StreamTtsCreate(opts) {
   function stop() {
     if (stopped) return;
     stopped = true;
+    var ws = pauseWaiters; pauseWaiters = [];
+    for (var w = 0; w < ws.length; w++) { try { ws[w](); } catch (_) {} }
     for (var i = 0; i < chunks.length; i++) {
       var it = chunks[i];
       if (it.abort) { try { it.abort.abort(); } catch (_) {} }
@@ -318,6 +358,8 @@ function StreamTtsCreate(opts) {
     feed: feed,
     finish: finish,
     stop: stop,
+    pause: pause,
+    resume: resume,
     hasChunks: function () { return chunks.length > 0; },
     isDone: function () { return doneNotified; },
     pendingCount: function () { return Math.max(0, chunks.length - playIdx); }

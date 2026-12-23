@@ -11,7 +11,8 @@
      transcribing POST /api/audio/transcribe（火山一句话识别，复用长按语音输入同一接口）
      thinking     已自动发送，等 run_finished / POST /api/chat 返回
      thinking     思考期间开口说话（持续 thinkBargeMs）→ 打断当前轮，改说新的
-     speaking     POST /api/tts → 播放；播放期间检测到人声（需 echoCancellation）可打断
+     speaking     POST /api/tts → 播放；播放期间检测到「像人声」的声音（需 echoCancellation）可打断
+                  （咳嗽/关门等瞬态噪声自相关低 → 不算人声，不打断）
    Tap 结束按钮 / 再点 dock 按钮 → 退出并释放麦克风。
 
    依赖（按文件名排序已先加载）：
@@ -29,10 +30,16 @@ var DUPLEX_DEFAULT_CFG = {
   minSpeechMs: 350,        // 短于它视为噪声丢弃
   maxSegmentMs: 25000,     // 单句最长（超长自动送识别）
   prerollMs: 320,          // 起说前保留的前摇，避免吞掉第一个字
-  bargeMs: 420,            // 播放中连续大声多久算打断
-  thinkBargeMs: 400,       // 思考中连续说话多久算打断当前轮（此时没在播报，无需回声消除）
-  bargeMinRms: 0.07,       // 打断所需的最低 RMS（绝对下限）
+  bargeMs: 520,            // 打断窗口内至少这么多毫秒是「像人声且够大声」
+  bargeWindowMs: 900,      // 打断判定滑窗：最近 900ms 里 ≥520ms 是人声才算（咳嗽 ~300ms 过不了）
+  thinkBargeMs: 520,       // 思考中连续说话多久算打断当前轮（此时没在播报，无需回声消除）
+  bargeMinRms: 0.07,
+  bargeMaxRms: 0.12,      // 播放期打断阈值上限：环境很吵时也不至于要求「喊」（否则永远打不断）       // 打断所需的最低 RMS（绝对下限）
   bargeFloorFactor: 4,     // 打断阈值 = max(bargeMinRms, 播放期噪声底 × 4)
+  voicedMin: 0.35,         // 自相关峰 ≥ 它才算「浊音」（咳嗽、关门、宽带噪声都远低于此）
+  midFracMin: 0.16,        // 300–3400Hz 能量占比 ≥ 它（发动机轰鸣/电流声集中在低频，占比 ~0.13 以下）
+  minVoicedMs: 220,        // 整句里至少这么长的「像人声」帧，否则判为噪声丢弃（不进识别）
+  maxUnvoicedMs: 2500,     // 连续采集这么久还没有像样的语音帧 → 判为稳态噪声（发动机/空调）丢弃
   ttsMaxChars: 1800,       // 朗读截断长度（后端单次上限 ~2000）
   thinkTimeoutMs: 300000   // 等回答的最长时间，超时回到聆听
 };
@@ -56,16 +63,115 @@ function duplexRms(samples) {
   return Math.sqrt(sum / n);
 }
 
+/**
+ * 人声（浊音）程度 0..1：去均值后做 4kHz 降采样自相关，取 70–400Hz 音高范围内的最大归一化峰。
+ * 元音/浊辅音 ≈ 0.5–0.95；咳嗽、关门、白噪声 ≈ 0–0.25；纯静音 = 0。
+ * 用于把「响」和「是人声」分开——光靠电平，一声咳嗽就能触发打断。
+ */
+function duplexVoicingScore(frame, rate) {
+  var n = frame ? frame.length : 0;
+  if (n < 64) return 0;
+  rate = rate || 16000;
+  var step = Math.max(1, Math.round(rate / 4000));
+  var m = Math.floor(n / step);
+  if (m < 64) return 0;
+  var x = new Float32Array(m);
+  var i, j, lag, acc, s;
+  var mean = 0;
+  for (i = 0; i < m; i++) {
+    s = 0;
+    for (j = 0; j < step; j++) s += (frame[i * step + j] || 0);
+    x[i] = s / step;
+    mean += x[i];
+  }
+  mean /= m;
+  var e0 = 0;
+  for (i = 0; i < m; i++) { x[i] -= mean; e0 += x[i] * x[i]; }
+  if (e0 <= 1e-9) return 0;
+  var sr = rate / step;
+  var minLag = Math.max(2, Math.floor(sr / 400));
+  var maxLag = Math.min(Math.floor(sr / 70), Math.floor(m / 2));
+  if (maxLag <= minLag) return 0;
+  var best = 0;
+  for (lag = minLag; lag <= maxLag; lag++) {
+    acc = 0;
+    for (i = 0; i + lag < m; i++) acc += x[i] * x[i + lag];
+    var r = acc / e0;
+    if (r > best) best = r;
+  }
+  return best > 1 ? 1 : (best < 0 ? 0 : best);
+}
+
+/**
+ * 300–3400Hz（人声共振峰区）能量 / 60–7000Hz 总能量，0..1。
+ * 发动机轰鸣、胎噪、电流声集中在 <300Hz（实测 ~0.07–0.13），人声 ~0.4。
+ * Hann 窗 + 基 2 FFT，纯函数、不依赖 DOM。
+ */
+function duplexMidFrac(frame, rate) {
+  var n = frame ? frame.length : 0;
+  if (n < 256) return 0;
+  rate = rate || 16000;
+  var size = 1;
+  while (size * 2 <= n) size *= 2;
+  var re = new Float64Array(size);
+  var im = new Float64Array(size);
+  var i, j, k, bit, tmp;
+  for (i = 0; i < size; i++) {
+    re[i] = frame[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (size - 1)));
+  }
+  for (i = 1, j = 0; i < size; i++) {
+    bit = size >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { tmp = re[i]; re[i] = re[j]; re[j] = tmp; }
+  }
+  for (var len = 2; len <= size; len <<= 1) {
+    var wr = Math.cos(-2 * Math.PI / len);
+    var wi = Math.sin(-2 * Math.PI / len);
+    for (i = 0; i < size; i += len) {
+      var cr = 1, ci = 0;
+      for (k = 0; k < len / 2; k++) {
+        var a = i + k, b = a + len / 2;
+        var vr = re[b] * cr - im[b] * ci;
+        var vi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - vr; im[b] = im[a] - vi;
+        re[a] = re[a] + vr; im[a] = im[a] + vi;
+        var ncr = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr;
+        cr = ncr;
+      }
+    }
+  }
+  var binHz = rate / size;
+  var tot = 0, mid = 0;
+  for (k = 1; k < size / 2; k++) {
+    var f = k * binHz;
+    if (f < 60 || f > 7000) continue;
+    var p = re[k] * re[k] + im[k] * im[k];
+    tot += p;
+    if (f >= 300 && f <= 3400) mid += p;
+  }
+  return tot > 0 ? mid / tot : 0;
+}
+
+/** 这一帧「像人声」吗：既是浊音（自相关高）又有人声共振峰能量（不是低频轰鸣）。 */
+function duplexSpeechLike(frame, rate, cfg) {
+  cfg = cfg || DUPLEX_DEFAULT_CFG;
+  if (duplexVoicingScore(frame, rate) < cfg.voicedMin) return false;
+  return duplexMidFrac(frame, rate) >= cfg.midFracMin;
+}
+
 function duplexNewVadState() {
-  return { phase: 'idle', totalMs: 0, silenceMs: 0, noise: 0.004, peak: 0 };
+  return { phase: 'idle', totalMs: 0, silenceMs: 0, noise: 0.004, peak: 0, voicedMs: 0 };
 }
 
 /**
  * 逐帧 VAD（纯函数，就地修改 vs）。
  * 返回：'' 静默 / 'start' 检测到起说 / 'collect' 句中 / 'end' 一句结束 / 'discard' 太短丢弃
  */
-function duplexVadFrame(vs, rms, frameMs, cfg) {
+function duplexVadFrame(vs, rms, frameMs, cfg, voiced) {
   cfg = cfg || DUPLEX_DEFAULT_CFG;
+  if (voiced === undefined) voiced = true;   // 旧调用方/单测只给电平 → 视为人声
   var thresh = Math.max(cfg.minThresh, vs.noise * cfg.noiseFactor);
   if (vs.phase === 'idle') {
     var a = Math.min(1, frameMs / 1500);
@@ -77,6 +183,7 @@ function duplexVadFrame(vs, rms, frameMs, cfg) {
       vs.totalMs = frameMs;
       vs.silenceMs = 0;
       vs.peak = rms;
+      vs.voicedMs = voiced ? frameMs : 0;
       return 'start';
     }
     return '';
@@ -85,16 +192,31 @@ function duplexVadFrame(vs, rms, frameMs, cfg) {
   if (rms > vs.peak) vs.peak = rms;
   if (rms > thresh * 0.7) vs.silenceMs = 0;
   else vs.silenceMs += frameMs;
+  if (voiced && rms > thresh * 0.7) vs.voicedMs = (vs.voicedMs || 0) + frameMs;
   if (vs.silenceMs >= cfg.endSilenceMs) {
     var speechMs = vs.totalMs - vs.silenceMs;
     var wasPeak = vs.peak;
+    var wasVoiced = vs.voicedMs || 0;
     vs.phase = 'idle';
     vs.totalMs = 0;
     vs.silenceMs = 0;
     vs.peak = 0;
-    if (speechMs >= cfg.minSpeechMs) return 'end';
-    // 太短 → 判为环境噪声，抬高噪声底，避免同样的声音反复触发
+    vs.voicedMs = 0;
+    if (speechMs >= cfg.minSpeechMs && wasVoiced >= cfg.minVoicedMs) return 'end';
+    // 太短，或够长但不像人声（咳嗽/关门/噪声）→ 判为环境噪声，抬高噪声底
     vs.noise = Math.min(0.12, Math.max(vs.noise, wasPeak * 0.6));
+    return 'discard';
+  }
+  // 稳态噪声（发动机/空调）：录了很久仍没有像样的语音帧 → 当噪声丢弃，并抬高噪声底
+  var unvoicedLimit = cfg.maxUnvoicedMs || 2500;
+  if (vs.totalMs >= unvoicedLimit && (vs.voicedMs || 0) < cfg.minVoicedMs) {
+    var wasPeakU = vs.peak;
+    vs.phase = 'idle';
+    vs.totalMs = 0;
+    vs.silenceMs = 0;
+    vs.peak = 0;
+    vs.voicedMs = 0;
+    vs.noise = Math.min(0.12, Math.max(vs.noise, wasPeakU * 0.6));
     return 'discard';
   }
   if (vs.totalMs >= cfg.maxSegmentMs) {
@@ -102,6 +224,7 @@ function duplexVadFrame(vs, rms, frameMs, cfg) {
     vs.totalMs = 0;
     vs.silenceMs = 0;
     vs.peak = 0;
+    vs.voicedMs = 0;
     return 'end';
   }
   return 'collect';
@@ -149,6 +272,27 @@ function duplexPlainForTts(raw) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
+/** 语气词 / 拟声词 / 停顿词：识别出来也没让 agent 干什么事，应当忽略而不是打断当前回答。 */
+var DUPLEX_FILLER_CHARS = '嗯啊哦呃唔噢喔诶哎咳唉嘿哈呵呼嘶额嘛吧呀嘞咯嗷呜哼嘻咦呃';
+
+/**
+ * 判断一段识别文本是否「值得打断 agent 当前回复」。
+ * 空 / 纯标点 / 全是语气词（嗯、啊、咳咳、哈哈…）/ 单个非指令字 → false（忽略，继续干活）。
+ */
+function duplexIsMeaningful(text) {
+  var t = String(text || '');
+  t = t.replace(/[\s\u3000]+/g, '');
+  t = t.replace(/[，。！？；：、,.!?;:"'“”‘’（）()【】\[\]…—\-~～·]/g, '');
+  if (!t) return false;
+  var allFiller = true;
+  for (var i = 0; i < t.length; i++) {
+    if (DUPLEX_FILLER_CHARS.indexOf(t.charAt(i)) < 0) { allFiller = false; break; }
+  }
+  if (allFiller) return false;
+  if (t.length === 1) return '停走开不说等别关'.indexOf(t) >= 0;
+  return true;
+}
+
 (function initVoiceDuplex() {
   var msg = document.getElementById('msg');
   var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -168,6 +312,8 @@ function duplexPlainForTts(raw) {
   var cfg = duplexCfg();
   var active = false;
   var state = 'off';           // off | listening | capturing | transcribing | thinking | waiting | speaking
+  var bargeCand = null;        // 候选打断 { prev: 'speaking'|'thinking' }：先录下识别，无意义就忽略、接着原状态干活
+  var playbackPaused = false;  // 候选打断期间暂停播报（StreamTts / audioEl / speechSynthesis）
   var duplexSid = '';
   var turnSeq = 0;
 
@@ -190,8 +336,8 @@ function duplexPlainForTts(raw) {
   var audioUrl = '';
   var currentPlain = '';
   var streamCtl = null;        // 流式朗读控制器（06g StreamTts），边生成边播报
-  var bargeMs = 0;
-  var thinkSpeechMs = 0;
+  var bargeWin = [];           // 最近 ~1s 的打断判定帧 [{ok, ms}]
+  var thinkWin = [];           // 思考期打断判定窗
   var speakFloor = 0.02;
   var turnTimer = 0;
   var thinkTimer = 0;
@@ -318,7 +464,8 @@ function duplexPlainForTts(raw) {
     renderSub();
   }
 
-  function setStatus(st, text) {
+  function setStatus(st, text, keepState) {
+    if (keepState) st = state;
     state = st;
     ensureBar();
     placeBar();
@@ -414,7 +561,79 @@ function duplexPlainForTts(raw) {
     if (window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
-    bargeMs = 0;
+    playbackPaused = false;
+    bargeWin = [];
+  }
+
+  /** 候选打断：先暂停播报（不销毁），识别结果无意义就接着播。 */
+  function pausePlayback() {
+    playbackPaused = true;
+    if (streamCtl && typeof streamCtl.pause === 'function') {
+      try { streamCtl.pause(); } catch (_) {}
+    }
+    if (audioEl) { try { audioEl.pause(); } catch (_) {} }
+    if (window.speechSynthesis && window.speechSynthesis.pause) {
+      try { window.speechSynthesis.pause(); } catch (_) {}
+    }
+  }
+
+  function resumePlayback() {
+    if (!playbackPaused) return;
+    playbackPaused = false;
+    if (streamCtl && typeof streamCtl.resume === 'function') {
+      try { streamCtl.resume(); } catch (_) {}
+    }
+    if (audioEl) {
+      try {
+        var p = audioEl.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (_) {}
+    }
+    if (window.speechSynthesis && window.speechSynthesis.resume) {
+      try { window.speechSynthesis.resume(); } catch (_) {}
+    }
+  }
+
+  /** 候选打断作废（没识别出内容 / 全是语气词 / 短噪声被丢弃）：恢复被打断前的状态继续干活。 */
+  function abandonBargeCandidate() {
+    var cand = bargeCand;
+    bargeCand = null;
+    if (!cand) return;
+    if (cand.prev === 'speaking') {
+      resumePlayback();
+      setStatus('speaking', duplexStatusLabel('speaking'));
+    } else {
+      resumePlayback();
+      setStatus('thinking', duplexStatusLabel('thinking'));
+    }
+  }
+
+  /** 候选打断的真结果落地：有意义 → 真打断（取消本轮 + 当新的一句发出去）；无意义 → 忽略。 */
+  function resolveBargeCandidate(text) {
+    var cand = bargeCand;
+    bargeCand = null;
+    if (!cand) return;
+    if (!duplexIsMeaningful(text)) {
+      resetBuffers();
+      thinkWin = [];
+      abandonBargeCandidateRestore(cand);
+      beep(240, 0.05);
+      return;
+    }
+    cancelCurrentRun();
+    resetBuffers();
+    thinkWin = [];
+    pendingText = '';
+    setSaid('');
+    buzz(10);
+    setStatus('listening', duplexStatusLabel('listening'));
+    duplexSendText(String(text || '').trim());
+  }
+
+  function abandonBargeCandidateRestore(cand) {
+    resumePlayback();
+    if (cand.prev === 'speaking') setStatus('speaking', duplexStatusLabel('speaking'));
+    else setStatus('thinking', duplexStatusLabel('thinking'));
   }
 
   function resetBuffers() {
@@ -423,7 +642,7 @@ function duplexPlainForTts(raw) {
     prerollMs = 0;
     segment = [];
     segmentMs = 0;
-    bargeMs = 0;
+    bargeWin = [];
     speakFloor = 0.02;
   }
 
@@ -431,8 +650,10 @@ function duplexPlainForTts(raw) {
     if (!active) return;
     clearTimers();
     thinkSpeechMs = 0;
+    bargeCand = null;
     stopSpeakingAudio();
     resetBuffers();
+    thinkWin = [];
     setStatus('listening', duplexStatusLabel('listening'));
     if (pendingText) armMergeFlush();   // thinking 期续说的内容，回答播完后自动发出
   }
@@ -468,7 +689,10 @@ function duplexPlainForTts(raw) {
     var rms = duplexRms(frame);
     pulseViz(rms);
 
-    if (state === 'speaking') {
+    var voiced = rms >= Math.max(cfg.minThresh, vad.noise * cfg.noiseFactor) * 0.5
+      && duplexSpeechLike(frame, captureRate, cfg);
+
+    if (state === 'speaking' && !bargeCand) {
       // 播放期：保留较长前摇（用户打断时把这句话的开头也带上）+ 检测打断
       preroll.push(frame);
       prerollMs += frameMs;
@@ -477,13 +701,13 @@ function duplexPlainForTts(raw) {
         prerollMs -= preroll[0].length / captureRate * 1000;
         preroll.shift();
       }
-      handleSpeakingFrame(rms, frameMs);
+      handleSpeakingFrame(rms, frameMs, voiced);
       return;
     }
 
     // listening / capturing / transcribing / thinking 都继续采集：
     // 识别或思考期间用户接着说话，不再被静默丢弃
-    if (state !== 'listening' && state !== 'capturing'
+    if (!bargeCand && state !== 'listening' && state !== 'capturing'
         && state !== 'transcribing' && state !== 'thinking') return;
 
     if (vad.phase !== 'speech') {
@@ -493,12 +717,12 @@ function duplexPlainForTts(raw) {
         prerollMs -= preroll[0].length / captureRate * 1000;
         preroll.shift();
       }
-      var ev0 = duplexVadFrame(vad, rms, frameMs, cfg);
+      var ev0 = duplexVadFrame(vad, rms, frameMs, cfg, voiced);
       if (ev0 === 'start') {
         segment = preroll.slice();
         segmentMs = prerollMs;
         cancelMergeTimer();   // 又开口了：这句还没说完，先别发
-        if (state === 'listening' || state === 'capturing') {
+        if (!bargeCand && (state === 'listening' || state === 'capturing')) {
           setStatus('capturing', duplexStatusLabel('capturing'));
         }
       }
@@ -508,13 +732,17 @@ function duplexPlainForTts(raw) {
     // capturing
     segment.push(frame);
     segmentMs += frameMs;
-    if (state === 'thinking') handleThinkingBarge(rms, frameMs);
-    var ev = duplexVadFrame(vad, rms, frameMs, cfg);
+    if (state === 'thinking' && !bargeCand) handleThinkingBarge(rms, frameMs, voiced);
+    var ev = duplexVadFrame(vad, rms, frameMs, cfg, voiced);
     if (ev === 'end') {
       finishSegment();
     } else if (ev === 'discard') {
       resetBuffers();
-      if (state === 'capturing' || state === 'listening') {
+      if (bargeCand) {
+        var candD = bargeCand;
+        bargeCand = null;
+        abandonBargeCandidateRestore(candD);
+      } else if (state === 'capturing' || state === 'listening') {
         setStatus('listening', duplexStatusLabel('listening'));
       }
       if (pendingText) armMergeFlush();
@@ -541,7 +769,7 @@ function duplexPlainForTts(raw) {
     turnSeq++;            // 当前轮回调作废（流式朗读 / speakReply / 定时器）
     clearTimers();
     stopSpeakingAudio();
-    thinkSpeechMs = 0;
+    thinkWin = [];
     try {
       if (typeof stopActiveChat === 'function'
           && typeof isSessionRunning === 'function' && isSessionRunning(sessionId)) {
@@ -550,36 +778,58 @@ function duplexPlainForTts(raw) {
     } catch (_) {}
   }
 
-  /** 思考中检测到用户持续说话 → 打断当前轮，把正在录的这段当作新的一句。 */
-  function handleThinkingBarge(rms, frameMs) {
-    // 思考中没在播报，用与 VAD 起说相同的阈值即可（不必等到"播放期打断"那么大声）
-    var thresh = Math.max(cfg.minThresh, vad.noise * cfg.noiseFactor);
-    if (rms > thresh) thinkSpeechMs += frameMs;
-    else thinkSpeechMs = 0;
-    if (thinkSpeechMs < cfg.thinkBargeMs) return;
-    thinkSpeechMs = 0;
-    cancelCurrentRun();
-    setStatus('capturing', '打断当前回答，请说');
+  /**
+   * 滑动窗口累计「像人声且够大声」的毫秒数，返回 { okMs, totalMs }。
+   * 用比例而非「连续 N 帧」：人声里夹半帧辅音/静音不该把累计清零，
+   * 而咳嗽/关门（~300ms 宽带瞬态）或稳态轰鸣（从不是人声）都到不了门槛。
+   */
+  function bargeWindow(win, ok, frameMs, cfg) {
+    win.push({ ok: !!ok, ms: frameMs });
+    var total = 0, okMs = 0, i;
+    for (i = 0; i < win.length; i++) { total += win[i].ms; if (win[i].ok) okMs += win[i].ms; }
+    var keep = cfg.bargeWindowMs || 900;
+    while (win.length > 1 && total - win[0].ms >= keep) {
+      total -= win[0].ms;
+      if (win[0].ok) okMs -= win[0].ms;
+      win.shift();
+    }
+    return { okMs: okMs, totalMs: total };
   }
 
-  function handleSpeakingFrame(rms, frameMs) {
-    if (!echoCancelled) { bargeMs = 0; return; }   // 无回声消除时不冒险打断（否则会自激）
+  /** 思考中检测到用户持续说话 → 打断当前轮，把正在录的这段当作新的一句。 */
+  function handleThinkingBarge(rms, frameMs, voiced) {
+    // 思考中没在播报，用与 VAD 起说相同的阈值即可（不必等到"播放期打断"那么大声）
+    var thresh = Math.max(cfg.minThresh, vad.noise * cfg.noiseFactor);
+    var w = bargeWindow(thinkWin, voiced && rms > thresh, frameMs, cfg);
+    if (w.okMs < cfg.thinkBargeMs) return;
+    thinkWin = [];
+    // 先当候选：暂停（若有）播报并继续录，识别出有意义的内容才真的取消当前轮
+    bargeCand = { prev: 'thinking' };
+    pausePlayback();
+    buzz(10);
+    setStatus('thinking', duplexStatusLabel('capturing'), true);
+  }
+
+  function handleSpeakingFrame(rms, frameMs, voiced) {
+    if (!echoCancelled) { bargeWin = []; return; }   // 无回声消除时不冒险打断（否则会自激）
     speakFloor = speakFloor * 0.97 + Math.min(rms, 0.2) * 0.03;
     var thresh = Math.max(cfg.bargeMinRms, speakFloor * cfg.bargeFloorFactor);
-    if (rms > thresh) bargeMs += frameMs;
-    else bargeMs = Math.max(0, bargeMs - frameMs);
-    if (bargeMs < cfg.bargeMs) return;
-    // 用户打断：停播，把这段（含前摇）当成新的一句继续录
-    stopSpeakingAudio();
+    if (cfg.bargeMaxRms > 0 && thresh > cfg.bargeMaxRms) thresh = cfg.bargeMaxRms;
+    var w = bargeWindow(bargeWin, voiced && rms > thresh, frameMs, cfg);
+    if (w.okMs < cfg.bargeMs) return;
+    // 疑似打断：先暂停播报（不销毁），把这段（含前摇）当候选录下来；识别出有意义的话才真打断
+    bargeWin = [];
+    bargeCand = { prev: 'speaking' };
+    pausePlayback();
     buzz(10);
     vad = duplexNewVadState();
     vad.phase = 'speech';
     vad.silenceMs = 0;
     vad.totalMs = prerollMs;
+    vad.voicedMs = Math.max(cfg.minVoicedMs, cfg.bargeMs);
     segment = preroll.slice();
     segmentMs = prerollMs;
-    bargeMs = 0;
-    setStatus('capturing', duplexStatusLabel('capturing'));
+    setStatus('speaking', duplexStatusLabel('capturing'), true);
   }
 
   function concatFrames(frames) {
@@ -599,6 +849,7 @@ function duplexPlainForTts(raw) {
     var hadAudio = merged.length > 0;
     resetBuffers();
     if (!hadAudio) {
+      if (bargeCand) { abandonBargeCandidate(); return; }
       setStatus('listening', duplexStatusLabel('listening'));
       return;
     }
@@ -610,6 +861,7 @@ function duplexPlainForTts(raw) {
       b64 = (typeof voiceInt16ToBase64 === 'function') ? voiceInt16ToBase64(int16) : '';
     } catch (_) { b64 = ''; }
     if (!b64) {
+      if (bargeCand) { abandonBargeCandidate(); return; }
       setStatus('listening', duplexStatusLabel('listening'));
       return;
     }
@@ -620,7 +872,8 @@ function duplexPlainForTts(raw) {
 
   async function transcribeAndSend(audioBase64) {
     var fromState = state;
-    if (fromState === 'capturing') setStatus('transcribing', duplexStatusLabel('transcribing'));
+    if (bargeCand) setStatus(fromState, duplexStatusLabel('transcribing'), true);
+    else if (fromState === 'capturing') setStatus('transcribing', duplexStatusLabel('transcribing'));
     var text = '';
     try {
       var resp = await fetch('/api/audio/transcribe', {
@@ -640,6 +893,7 @@ function duplexPlainForTts(raw) {
       text = String(data.text || '').trim();
     } catch (_) {
       if (!active) return;
+      if (bargeCand) { abandonBargeCandidate(); return; }
       if (state === 'capturing' || state === 'transcribing' || state === 'listening') {
         setStatus('listening', '没听清，继续说话…');
       }
@@ -648,6 +902,7 @@ function duplexPlainForTts(raw) {
       return;
     }
     if (!active) return;
+    if (bargeCand) { resolveBargeCandidate(text); return; }
     if (!text) {
       if (state === 'capturing' || state === 'transcribing' || state === 'listening') {
         setStatus('listening', '没识别到内容，继续说话…');
@@ -827,7 +1082,7 @@ function duplexPlainForTts(raw) {
     audioUrl = URL.createObjectURL(blob);
     var a = new Audio(audioUrl);
     audioEl = a;
-    bargeMs = 0;
+    bargeWin = [];
     speakFloor = 0.02;
     preroll = [];
     prerollMs = 0;
@@ -861,7 +1116,7 @@ function duplexPlainForTts(raw) {
       return;
     }
     stopSpeakingAudio();
-    bargeMs = 0;
+    bargeWin = [];
     speakFloor = 0.02;
     var u = new SpeechSynthesisUtterance(text);
     u.lang = 'zh-CN';
@@ -921,7 +1176,8 @@ function duplexPlainForTts(raw) {
     cfg = duplexCfg();
     lastSaid = '';
     pendingText = '';
-    thinkSpeechMs = 0;
+    thinkWin = [];
+    bargeWin = [];
     vizLevel = 0;
     try { msg.blur(); } catch (_) {}
     try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
@@ -965,6 +1221,12 @@ function duplexPlainForTts(raw) {
     stop: stopDuplex,
     getState: function () { return state; },
     __setStatus: function (st, text) { setStatus(st, text); },
+    __isBarging: function () { return !!bargeCand; },
+    __isPaused: function () { return !!playbackPaused; },
+    __debug: function () {
+      return { state: state, barge: bargeCand ? bargeCand.prev : null, paused: playbackPaused,
+        noise: vad.noise, speakFloor: speakFloor, phase: vad.phase, segMs: segmentMs };
+    },
     __setSaid: setSaid,
     // 自动化测试用：模拟一轮「已发送、等待流式回答」（不真的 POST /api/chat）
     __beginStreamTurn: function () {
@@ -976,12 +1238,26 @@ function duplexPlainForTts(raw) {
     },
     __streamFinish: function () { if (streamCtl) streamCtl.finish(); },
     // 自动化测试用：直接灌合成电平帧走真实 onFrame 路径
-    __feedLevel: function (level, ms) {
+    __feedLevel: function (level, ms, kind) {
+      // kind: 'speech'（默认，180Hz 谐波堆，实测过声学判据）/ 'noise'（宽带噪声）/ 'hum'（发动机轰鸣：低频谐波）
       var total = Math.max(1, Math.round(captureRate * ms / 1000));
+      var kinds = { speech: [180, 8, 0.8], hum: [90, 12, 1.0] };
+      var spec = kinds[kind || 'speech'];
+      var f0 = spec ? spec[0] : 180, nh = spec ? spec[1] : 8, decay = spec ? spec[2] : 0.8;
+      var norm = 0, k2;
+      for (k2 = 1; k2 <= nh; k2++) norm += Math.pow(k2, -decay);
       for (var off = 0; off < total; off += CFRAME) {
         var len = Math.min(CFRAME, total - off);
         var buf = new Float32Array(len);
-        for (var i = 0; i < len; i++) buf[i] = level;
+        for (var i = 0; i < len; i++) {
+          var n = off + i;
+          if (kind === 'noise') { buf[i] = level * 0.7 * (Math.random() * 2 - 1); continue; }
+          var s = 0;
+          for (k2 = 1; k2 <= nh; k2++) {
+            s += Math.pow(k2, -decay) * Math.sin(2 * Math.PI * f0 * k2 * n / captureRate);
+          }
+          buf[i] = level * s / norm;
+        }
         onFrame(buf);
       }
     }

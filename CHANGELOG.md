@@ -1,9 +1,16 @@
 # Changelog
 
-## 未发布
-
 ### 改进
 
+- **全双工语音：打断改为「先识别、再判定」——没内容的噪声不打断，无意义的语气词忽略后继续播**
+  - 声学命中只当**候选打断**：`speaking` 暂停播报（`StreamTts.pause()/resume()` + `audioEl` / `speechSynthesis` 兜底），
+    继续录这一段；`thinking` 不立即取消本轮。识别结果回来再决定
+  - 判定 `duplexIsMeaningful()`：空 / 纯标点 / 只有语气词拟声词（嗯、啊、咳咳、哈哈…）/ 单个非指令字 → 忽略，
+    恢复原状态继续播报/思考（不再发消息、不再打断）；有实际指令内容 → `cancelCurrentRun()` + 当新一句发送
+  - 候选段被 VAD 判为短噪声（discard）或识别失败 → 同样忽略并恢复
+  - `speakFloor` 阈值加上限 `bargeMaxRms=0.12`：环境很吵（引擎轰鸣把噪声底抬高）时也不会要求"喊"才能打断
+  - 测试：`tests/test_voice_duplex.js` 新增 D6（meaningful 判定 + 候选结构契约）；`check-voice-duplex-ui.py`
+    新增「候选打断 → 语气词忽略并继续播 → 有内容才发送」两条链路（mobile/desktop）
 - **全双工语音回复改为口语化（为"听"而写）**
   - `06-chat.js` 在 `origin==='duplex'` 轮次带 `voice_mode: true` 发 `/api/chat`
   - `api_chat` → `run_chat_turn(voice_mode=...)`：本轮 system 尾部追加 `VOICE_MODE_SUFFIX`
