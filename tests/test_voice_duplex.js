@@ -68,13 +68,26 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     assert(vs.phase === 'speech', 'phase becomes speech');
     const more = feed(vs, 0.08, 8);
     assert(more.every(e => e === 'collect'), 'continued speech -> collect');
-    // 尾静音 800ms / 128ms ≈ 7 帧
+    // 尾静音阈值按配置换算成帧数（默认 1600ms / 128ms = 13 帧）
+    const need = Math.ceil(CFG.endSilenceMs / F) - 1;
     let endAt = -1;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < need + 5; i++) {
       const e = sb.duplexVadFrame(vs, 0.002, F, CFG);
       if (e === 'end') { endAt = i; break; }
     }
-    assert(endAt === 6, 'end fires once trailing silence reaches endSilenceMs');
+    assert(endAt === need, 'end fires once trailing silence reaches endSilenceMs');
+    // 句中停顿（< 1.2s）不能把句子截断 —— 驾驶场景常见
+    {
+      const vs2 = sb.duplexNewVadState();
+      sb.duplexVadFrame(vs2, 0.08, F, CFG);
+      const paused = feed(vs2, 0.002, Math.floor(1200 / F));
+      assert(paused.every(e => e === 'collect'), 'mid-sentence pause (1.2s) does not end segment');
+      assert(sb.duplexVadFrame(vs2, 0.08, F, CFG) === 'collect', 'speech resumes in same segment');
+    }
+    // 续说合并窗口存在
+    assert(CFG.endSilenceMs >= 1400, 'endSilenceMs generous enough for mid-sentence pauses');
+    assert(CFG.mergeWaitMs > 0, 'merge window configured');
+    assert(/pendingText/.test(src) && /armMergeFlush/.test(src), 'merge/pending continuation logic present');
     assert(vs.phase === 'idle' && vs.totalMs === 0 && vs.silenceMs === 0, 'state resets after end');
   }
 
@@ -83,7 +96,7 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     const vs = sb.duplexNewVadState();
     assert(sb.duplexVadFrame(vs, 0.08, F, CFG) === 'start', 'blip starts');
     let ev = '';
-    for (let i = 0; i < 12 && (!ev || ev === 'collect'); i++) ev = sb.duplexVadFrame(vs, 0.002, F, CFG);
+    for (let i = 0; i < Math.ceil(CFG.endSilenceMs / F) + 2 && (!ev || ev === 'collect'); i++) ev = sb.duplexVadFrame(vs, 0.002, F, CFG);
     assert(ev === 'discard', 'very short blip -> discard');
   }
 
@@ -102,7 +115,7 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
     const vs = sb.duplexNewVadState();
     assert(sb.duplexVadFrame(vs, 0.06, F, CFG) === 'start', 'short noise starts');
     let ev = '';
-    for (let i = 0; i < 12 && (!ev || ev === 'collect'); i++) ev = sb.duplexVadFrame(vs, 0.002, F, CFG);
+    for (let i = 0; i < Math.ceil(CFG.endSilenceMs / F) + 2 && (!ev || ev === 'collect'); i++) ev = sb.duplexVadFrame(vs, 0.002, F, CFG);
     assert(ev === 'discard', 'short noise discarded');
     assert(vs.noise >= 0.03, 'noise floor raised after discard');
     assert(sb.duplexVadFrame(vs, 0.03, F, CFG) === '', 'same-level noise no longer triggers');

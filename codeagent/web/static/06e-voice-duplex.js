@@ -5,6 +5,9 @@
    状态机（_state）：
      listening   持续采样 + 自适应噪声底，检测到人声开始
      capturing   正在录这一句，静音 endSilenceMs 后收尾（超长自动切句）
+                 · 识别结果先挂 pendingText，再等 mergeWaitMs 续说窗口才发送
+                   （用户没讲完、中途停顿/被识别延迟截断时，后一句会合并进同一句）
+                 · thinking/transcribing 期间仍采集：续说的内容留到本轮回答播完后再发
      transcribing POST /api/audio/transcribe（火山一句话识别，复用长按语音输入同一接口）
      thinking     已自动发送，等 run_finished / POST /api/chat 返回
      speaking     POST /api/tts → 播放；播放期间检测到人声（需 echoCancellation）可打断
@@ -20,7 +23,8 @@
 var DUPLEX_DEFAULT_CFG = {
   minThresh: 0.015,        // 绝对起说阈值（RMS）
   noiseFactor: 3.0,        // 自适应阈值 = 噪声底 × noiseFactor
-  endSilenceMs: 800,       // 尾静音多久算一句结束
+  endSilenceMs: 1600,      // 尾静音多久算一句结束（驾驶场景句中停顿长，别太短）
+  mergeWaitMs: 900,        // 识别出文字后等多久再发送（期间再开口则合并进同一句）
   minSpeechMs: 350,        // 短于它视为噪声丢弃
   maxSegmentMs: 25000,     // 单句最长（超长自动送识别）
   prerollMs: 320,          // 起说前保留的前摇，避免吞掉第一个字
@@ -188,6 +192,8 @@ function duplexPlainForTts(raw) {
   var speakFloor = 0.02;
   var turnTimer = 0;
   var thinkTimer = 0;
+  var mergeTimer = 0;
+  var pendingText = '';        // 已识别但还没发送的一句（等续说窗口）
 
   var bar = null;
   var barViz = null;
@@ -350,6 +356,26 @@ function duplexPlainForTts(raw) {
   function clearTimers() {
     if (turnTimer) { clearTimeout(turnTimer); turnTimer = 0; }
     if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = 0; }
+    cancelMergeTimer();
+  }
+
+  function cancelMergeTimer() {
+    if (mergeTimer) { clearTimeout(mergeTimer); mergeTimer = 0; }
+  }
+
+  /** 等续说窗口：窗口内用户再开口（merged 进 pendingText）就把发送推迟。 */
+  function armMergeFlush() {
+    cancelMergeTimer();
+    if (!pendingText) return;
+    mergeTimer = setTimeout(function () {
+      mergeTimer = 0;
+      if (!active || !pendingText) return;
+      if (state !== 'listening') return;
+      if (vad.phase === 'speech') { armMergeFlush(); return; }
+      var text = pendingText;
+      pendingText = '';
+      duplexSendText(text);
+    }, cfg.mergeWaitMs);
   }
 
   function stopStreamTts() {
@@ -393,6 +419,7 @@ function duplexPlainForTts(raw) {
     stopSpeakingAudio();
     resetBuffers();
     setStatus('listening', duplexStatusLabel('listening'));
+    if (pendingText) armMergeFlush();   // thinking 期续说的内容，回答播完后自动发出
   }
 
   // ---------- 音频采集 ----------
@@ -439,9 +466,12 @@ function duplexPlainForTts(raw) {
       return;
     }
 
-    if (state !== 'listening' && state !== 'capturing') return;
+    // listening / capturing / transcribing / thinking 都继续采集：
+    // 识别或思考期间用户接着说话，不再被静默丢弃
+    if (state !== 'listening' && state !== 'capturing'
+        && state !== 'transcribing' && state !== 'thinking') return;
 
-    if (state === 'listening') {
+    if (vad.phase !== 'speech') {
       preroll.push(frame);
       prerollMs += frameMs;
       while (preroll.length > 1 && prerollMs - (preroll[0].length / captureRate * 1000) >= cfg.prerollMs) {
@@ -452,7 +482,10 @@ function duplexPlainForTts(raw) {
       if (ev0 === 'start') {
         segment = preroll.slice();
         segmentMs = prerollMs;
-        setStatus('capturing', duplexStatusLabel('capturing'));
+        cancelMergeTimer();   // 又开口了：这句还没说完，先别发
+        if (state === 'listening' || state === 'capturing') {
+          setStatus('capturing', duplexStatusLabel('capturing'));
+        }
       }
       return;
     }
@@ -465,7 +498,10 @@ function duplexPlainForTts(raw) {
       finishSegment();
     } else if (ev === 'discard') {
       resetBuffers();
-      setStatus('listening', duplexStatusLabel('listening'));
+      if (state === 'capturing' || state === 'listening') {
+        setStatus('listening', duplexStatusLabel('listening'));
+      }
+      if (pendingText) armMergeFlush();
     }
   }
 
@@ -526,7 +562,8 @@ function duplexPlainForTts(raw) {
   // ---------- 识别 + 自动发送 ----------
 
   async function transcribeAndSend(audioBase64) {
-    setStatus('transcribing', duplexStatusLabel('transcribing'));
+    var fromState = state;
+    if (fromState === 'capturing') setStatus('transcribing', duplexStatusLabel('transcribing'));
     var text = '';
     try {
       var resp = await fetch('/api/audio/transcribe', {
@@ -546,21 +583,36 @@ function duplexPlainForTts(raw) {
       text = String(data.text || '').trim();
     } catch (_) {
       if (!active) return;
-      setStatus('listening', '没听清，继续说话…');
+      if (state === 'capturing' || state === 'transcribing' || state === 'listening') {
+        setStatus('listening', '没听清，继续说话…');
+      }
       beep(300, 0.09);
+      if (pendingText) armMergeFlush();
       return;
     }
     if (!active) return;
     if (!text) {
-      setStatus('listening', '没识别到内容，继续说话…');
+      if (state === 'capturing' || state === 'transcribing' || state === 'listening') {
+        setStatus('listening', '没识别到内容，继续说话…');
+      }
+      if (pendingText) armMergeFlush();
       return;
     }
-    setSaid(text);
-    duplexSendText(text);
+    // 拼到本句待发送文本（续说合并）
+    pendingText = pendingText ? (pendingText + text) : text;
+    setSaid(pendingText);
+    if (state === 'thinking' || state === 'speaking' || state === 'waiting') {
+      // 本轮已经发出去了：续说的部分留到本轮回答播完后再自动发送
+      return;
+    }
+    setStatus(vad.phase === 'speech' ? 'capturing' : 'listening',
+      vad.phase === 'speech' ? duplexStatusLabel('capturing') : '继续说，说完了自动发送…');
+    if (vad.phase !== 'speech') armMergeFlush();
   }
 
   function duplexSendText(text) {
     if (!active) return;
+    pendingText = '';
     if (typeof isSessionRunning === 'function' && isSessionRunning(sessionId)) {
       setStatus('waiting', duplexStatusLabel('waiting'));
       setTimeout(function () { if (active && state === 'waiting') duplexSendText(text); }, 800);
@@ -806,6 +858,7 @@ function duplexPlainForTts(raw) {
     duplexSid = sessionId;
     cfg = duplexCfg();
     lastSaid = '';
+    pendingText = '';
     vizLevel = 0;
     try { msg.blur(); } catch (_) {}
     try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
@@ -824,6 +877,7 @@ function duplexPlainForTts(raw) {
     stopSpeakingAudio();
     releaseAudio();
     resetBuffers();
+    pendingText = '';
     state = 'off';
     if (bar) bar.hidden = true;
     if (btn) btn.removeAttribute('data-duplex-state');
