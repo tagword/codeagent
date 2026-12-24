@@ -33,7 +33,8 @@ def test_run_task_returns_content_and_success():
     with patch("codeagent.runtime.llm_worker.LLMWorker") as mock_worker:
         mock_worker.return_value.run.return_value = ("hello", {"model": "m"})
         out = h.run_task("say hi")
-    assert out == {"content": "hello", "success": True}
+    assert out["content"] == "hello" and out["success"] is True
+    assert out["usage"] == {}  # 无 usage_summary 时给空 dict（团队成本统计用）
 
 
 def test_run_task_empty_task_rejected():
@@ -72,7 +73,7 @@ def test_run_task_works_inside_running_loop():
             return h.run_task("hi")
 
     out = asyncio.run(_inner())
-    assert out == {"content": "from-loop", "success": True}
+    assert out["content"] == "from-loop" and out["success"] is True
 
 
 def test_run_task_distinct_sessions_per_call():

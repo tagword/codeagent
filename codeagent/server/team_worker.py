@@ -102,9 +102,10 @@ def run_member_step(
       used by chat ``call_agent`` / ``dispatch``.
     """
     if use_agent_loop:
-        return _run_member_agent_loop(
+        content, _usage = _run_member_agent_loop(
             agent_id=agent_id, task=task, role_prompt=role_prompt,
         )
+        return content
     content, _usage = run_member_step_meta(
         agent_id=agent_id, task=task, role_prompt=role_prompt, llm_id=llm_id,
         max_tokens=max_tokens, enable_thinking=enable_thinking,
@@ -112,12 +113,17 @@ def run_member_step(
     return content
 
 
-def _run_member_agent_loop(*, agent_id: str, task: str, role_prompt: str = "") -> str:
+def _run_member_agent_loop(
+    *, agent_id: str, task: str, role_prompt: str = ""
+) -> tuple[str, dict]:
     """Run a member through the full agent tool-loop (shared with chat delegation).
 
     Reuses ``LLMWorkerHandle`` so team members and chat ``call_agent`` targets
     execute identically. ``role_prompt`` is prepended to the task as a role
     directive (the worker uses the agent's own persona system prompt).
+
+    Returns ``(content, usage)`` so the engine can record per-step token cost
+    for agent-loop members too (same contract as :func:`run_member_step_meta`).
     """
     from codeagent.runtime.agent_handle import LLMWorkerHandle
 
@@ -126,7 +132,22 @@ def _run_member_agent_loop(*, agent_id: str, task: str, role_prompt: str = "") -
     out = handle.run_task(prompt)
     if not out.get("success"):
         raise RuntimeError(out.get("error") or "agent-loop member step failed")
-    return str(out.get("content") or "").strip()
+    return str(out.get("content") or "").strip(), _normalize_agent_loop_usage(out.get("usage"))
+
+
+def _normalize_agent_loop_usage(usage) -> dict:
+    """把 LLMWorker 的 usage_summary 归一成 ``_extract_usage`` 的形状。"""
+    if not isinstance(usage, dict):
+        return {}
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("completion_tokens") or 0)
+    tt = int(usage.get("total_tokens") or (pt + ct))
+    return {
+        "prompt_tokens": pt,
+        "completion_tokens": ct,
+        "total_tokens": tt,
+        "model": str(usage.get("model") or ""),
+    }
 
 
 def run_member_step_meta(

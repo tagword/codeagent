@@ -105,6 +105,9 @@ class LLMWorkerHandle:
             return {"content": "", "success": False, "error": str(e)}
 
         err = (meta or {}).get("error")
+        usage = (meta or {}).get("usage_summary") or (meta or {}).get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
         if err:
-            return {"content": reply or "", "success": False, "error": str(err)}
-        return {"content": reply or "", "success": True}
+            return {"content": reply or "", "success": False, "error": str(err), "usage": usage}
+        return {"content": reply or "", "success": True, "usage": usage}

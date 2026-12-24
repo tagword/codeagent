@@ -20,6 +20,24 @@ from .webui_handlers_agentmeta import _list_team_metas, _teams_dir
 logger = logging.getLogger(__name__)
 
 
+def _validate_team_payload(data: dict) -> str:
+    """Validate team members at write time (create/update).
+
+    Returns an error message or "" when valid. Mirrors the run-time check in
+    ``team_engine.validate_members`` so bad configs are rejected on save
+    instead of failing later when the team is run.
+    """
+    try:
+        from codeagent.server.team_engine import validate_members
+
+        validate_members(data.get("members") or [], str(data.get("manager_id") or ""))
+    except ValueError as exc:
+        return str(exc)
+    except Exception:  # noqa: BLE001 — validation must never break the endpoint
+        logger.exception("team payload validation failed")
+    return ""
+
+
 def build_teams_routes(project_root: Path) -> list[Route]:
     """Return the team / hub / run routes for ``webui_api_app``."""
 
@@ -95,6 +113,9 @@ def build_teams_routes(project_root: Path) -> list[Route]:
             "error_policy": body.get("error_policy", "stop"),
             "timeout_seconds": body.get("timeout_seconds", 300),
         }
+        err = _validate_team_payload(team_data)
+        if err:
+            return JSONResponse({"detail": err}, status_code=400)
         td.mkdir(parents=True, exist_ok=True)
         team_file.write_text(json.dumps(team_data, indent=2, ensure_ascii=False), encoding="utf-8")
         team_data["id"] = team_id
@@ -128,6 +149,9 @@ def build_teams_routes(project_root: Path) -> list[Route]:
         for k in ("name", "description", "members", "manager_id", "mode", "error_policy", "timeout_seconds"):
             if k in body:
                 data[k] = body[k]
+        err = _validate_team_payload(data)
+        if err:
+            return JSONResponse({"detail": err}, status_code=400)
         team_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         data["id"] = team_id
         return JSONResponse({"team": data})

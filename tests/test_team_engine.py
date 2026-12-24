@@ -396,3 +396,100 @@ def test_extract_usage_robust():
     assert _extract_usage(None)["total_tokens"] == 0
     assert _extract_usage({})["total_tokens"] == 0
     assert _extract_usage({"usage": "bad"})["total_tokens"] == 0
+
+
+# ── 团队健壮性收尾：超时生效 / agent-loop usage / 写入期校验 ──────────
+
+
+def test_run_member_timeout_enforced(tmp_path, monkeypatch):
+    """成员步超过 timeout 应抛 TimeoutError（而不是无限挂住 run）。"""
+    import time as _time
+
+    from codeagent.server import team_worker as tw
+
+    def slow_step(*, agent_id, task, role_prompt="", **kw):
+        _time.sleep(2.0)
+        return "late", {"total_tokens": 1}
+
+    monkeypatch.setattr(tw, "run_member_step_meta", slow_step)
+    with pytest.raises(TimeoutError):
+        eng._run_member({"id": "fe"}, task="hi", timeout=0.2)
+
+
+def test_run_member_no_timeout_when_none(tmp_path, monkeypatch):
+    """timeout=None → 不套超时壳，直接返回 worker 结果。"""
+    from codeagent.server import team_worker as tw
+
+    monkeypatch.setattr(
+        tw, "run_member_step_meta",
+        lambda *, agent_id, task, role_prompt="", **kw: ("ok", {"total_tokens": 3}),
+    )
+    out, usage = eng._run_member({"id": "fe"}, task="hi")
+    assert out == "ok" and usage["total_tokens"] == 3
+
+
+def test_real_sequential_timeout_marks_step_failed(tmp_path, monkeypatch):
+    """sequential 模式里成员超时 → step 记 failed，error_policy=continue 不中断。"""
+    import time as _time
+
+    from codeagent.server import team_worker as tw
+
+    def slow_step(*, agent_id, task, role_prompt="", **kw):
+        if agent_id == "a":
+            _time.sleep(1.5)
+        return f"out-{agent_id}", {"total_tokens": 2}
+
+    monkeypatch.setattr(tw, "run_member_step_meta", slow_step)
+    _patch_dirs(monkeypatch, tmp_path)
+    run = eng.create_run("t1", "hi")
+    eng._real_sequential(run["id"], [{"id": "a"}, {"id": "b"}], "go", "continue", 0.2)
+    final = eng.get_run(run["id"])
+    assert final["steps"][0]["status"] == eng.STEP_STATUS_FAILED
+    assert "超时" in final["steps"][0]["output"]
+    assert final["steps"][1]["status"] == eng.STEP_STATUS_DONE
+
+
+def test_agent_loop_member_returns_usage(tmp_path, monkeypatch):
+    """use_agent_loop 成员也应返回 usage（不再固定 {}）。"""
+    from codeagent.server import team_worker as tw
+
+    monkeypatch.setattr(
+        tw, "run_member_step",
+        lambda *, agent_id, task, role_prompt="", use_agent_loop=False: ("loop-out", {"total_tokens": 42}),
+    )
+    out, usage = eng._run_member({"id": "fe", "use_agent_loop": True}, task="hi")
+    assert out == "loop-out"
+    assert usage["total_tokens"] == 42
+
+
+def test_normalize_agent_loop_usage():
+    from codeagent.server.team_worker import _normalize_agent_loop_usage
+
+    u = _normalize_agent_loop_usage({"prompt_tokens": 7, "completion_tokens": 3})
+    assert u["total_tokens"] == 10 and u["prompt_tokens"] == 7
+    assert _normalize_agent_loop_usage(None) == {}
+
+
+def test_agent_handle_run_task_includes_usage():
+    """LLMWorkerHandle.run_task 的返回 dict 应带 usage（供团队成本统计）。"""
+    from codeagent.runtime.agent_handle import LLMWorkerHandle
+
+    class _FakeWorker:
+        def run(self, **kw):
+            return "hi", {"usage_summary": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
+
+    h = LLMWorkerHandle(agent_id="default")
+    h._worker = _FakeWorker()
+    out = h.run_task("do it")
+    assert out["success"] is True
+    assert out["usage"]["total_tokens"] == 7
+
+
+def test_validate_team_payload_rejects_unknown_member(monkeypatch):
+    """创建/更新团队时应在写入期校验成员（不存在的 agent 直接 400）。"""
+    from codeagent.server import webui_handlers_teams as wt
+
+    monkeypatch.setattr(eng, "_agent_exists", lambda aid: aid == "default")
+    err = wt._validate_team_payload({"members": ["nope"], "manager_id": ""})
+    assert "不存在" in err
+    assert wt._validate_team_payload({"members": ["default"], "manager_id": ""}) == ""

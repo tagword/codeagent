@@ -137,8 +137,9 @@ def _parallel_workers(n: int) -> int:
     return max(1, min(n, _PARALLEL_MAX_WORKERS))
 
 # 一个 run 允许的"无进展"最大时长（秒）：超过视为后台线程卡死。
-# 团队级 timeout_seconds 目前只存不生效（见 _real_* 未用 timeout），这里作为
-# 兜底判定：running run 的 updated_at 超过该值未刷新即标记 timeout。
+# 团队级 timeout_seconds 已对每个成员步生效（_run_member 的 timeout 参数，
+# 超时抛 TimeoutError → step 记 failed）；这里作为兜底判定：running run 的
+# updated_at 超过该值未刷新即标记 timeout。
 # 下限 60s：健康 run 每步都会刷新 updated_at，只有线程真挂死才会超时。
 _STALE_MIN_FLOOR = 60.0
 
@@ -488,21 +489,44 @@ def _member_use_agent_loop(member) -> bool:
     return False
 
 
-def _run_member(member, *, task: str) -> tuple[str, dict]:
+def _run_member(member, *, task: str, timeout: float | None = None) -> tuple[str, dict]:
     """Execute one member step, dispatching plain vs full-agent-loop mode.
 
     Returns ``(output, usage)``. Both paths share the same worker contract, so
     the engine stays agnostic to which execution form a member chose.
+
+    ``timeout`` (seconds, from team ``timeout_seconds``) is enforced with a
+    one-shot thread pool + ``future.result(timeout=...)``; on expiry a
+    ``TimeoutError`` is raised so the step is recorded as failed/timeout
+    instead of hanging the run forever (the underlying LLM call cannot be
+    interrupted, but the run no longer waits on it).
     """
     from codeagent.server.team_worker import run_member_step, run_member_step_meta
 
     agent_id = _member_agent_id(member)
     role = _member_role_prompt(member)
-    if _member_use_agent_loop(member):
-        return run_member_step(
-            agent_id=agent_id, task=task, role_prompt=role, use_agent_loop=True,
-        ), {}
-    return run_member_step_meta(agent_id=agent_id, task=task, role_prompt=role)
+
+    def _call() -> tuple[str, dict]:
+        if _member_use_agent_loop(member):
+            return run_member_step(
+                agent_id=agent_id, task=task, role_prompt=role, use_agent_loop=True,
+            )
+        return run_member_step_meta(agent_id=agent_id, task=task, role_prompt=role)
+
+    if timeout is None or timeout <= 0:
+        return _call()
+
+    import concurrent.futures
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        fut = pool.submit(_call)
+        try:
+            return fut.result(timeout=float(timeout))
+        except concurrent.futures.TimeoutError:
+            raise TimeoutError(f"成员 {agent_id} 超时（>{int(timeout)}s）") from None
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _member_error_policy(error_policy: str) -> bool:
@@ -522,7 +546,7 @@ def _real_sequential(run_id: str, members: list, user_input: str, error_policy: 
             return
         update_step(run_id, step["step_id"], {"status": STEP_STATUS_RUNNING, "input": context})
         try:
-            output, usage = _run_member(member, task=context)
+            output, usage = _run_member(member, task=context, timeout=timeout)
             if not output:
                 output = f"[成员 {agent_id} 无输出]"
             update_step(run_id, step["step_id"], {"status": STEP_STATUS_DONE, "output": output, "usage": usage})
@@ -546,7 +570,7 @@ def _real_parallel(run_id: str, members: list, user_input: str, error_policy: st
             return
         update_step(run_id, step["step_id"], {"status": STEP_STATUS_RUNNING, "input": user_input})
         try:
-            output, usage = _run_member(member, task=user_input)
+            output, usage = _run_member(member, task=user_input, timeout=timeout)
             update_step(run_id, step["step_id"], {"status": STEP_STATUS_DONE, "output": output or f"[成员 {agent_id} 无输出]", "usage": usage})
         except Exception as exc:
             update_step(run_id, step["step_id"], {"status": STEP_STATUS_FAILED, "output": f"错误: {exc}"})
@@ -580,6 +604,7 @@ def _real_manager(run_id: str, members: list, user_input: str, error_policy: str
                 f"你是团队负责人(PM)。请把下面的任务拆成 {max(len(workers), 1)} 个"
                 f"明确、独立的子任务，每行一个，直接输出子任务清单，不要多余解释。\n\n任务: {user_input}"
             ),
+            timeout=timeout,
         )
     except Exception as exc:
         update_step(run_id, pm_step["step_id"], {"status": STEP_STATUS_FAILED, "output": f"错误: {exc}"})
@@ -605,7 +630,7 @@ def _real_manager(run_id: str, members: list, user_input: str, error_policy: str
             "input": sub,
         })
         try:
-            w_output, w_usage = _run_member(worker, task=sub)
+            w_output, w_usage = _run_member(worker, task=sub, timeout=timeout)
             update_step(run_id, w_step["step_id"], {"status": STEP_STATUS_DONE, "output": w_output or f"[成员 {wid} 无输出]", "usage": w_usage})
         except Exception as exc:
             update_step(run_id, w_step["step_id"], {"status": STEP_STATUS_FAILED, "output": f"错误: {exc}"})
