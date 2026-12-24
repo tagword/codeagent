@@ -1,5 +1,17 @@
 # Changelog
 
+### 修复
+
+- **团队 agent-loop 成员步骤不再丢 usage（成本统计为空）**
+  - 根因：`LLMWorker.run` 调 `run_llm_tool_loop` 时没有 `begin_usage_accumulation()`，每轮 `record_round_usage` 无处可记
+    → `meta` 无 `usage_summary` → `LLMWorkerHandle` / `run_member_step_meta` 的 usage 恒为 `{}`
+  - `codeagent/runtime/llm_worker.py`：工具循环外包 `begin/end_usage_accumulation`，成功后写入 `out_meta["usage_summary"]`
+  - `codeagent/server/team_engine.py`：`add_step` 初始化 `usage: {}`；agent-loop 成员改走 `run_member_step_meta(use_agent_loop=True)`
+    （原 `run_member_step` 只返回字符串，`_run_member` 解包 `(output, usage)` 会 ValueError）
+  - `codeagent/server/team_worker.py`：`run_member_step_meta` 支持 `use_agent_loop`
+  - 实测：b-form 团队 agent-loop 步骤 usage = `{prompt_tokens: 21179, completion_tokens: 67, total_tokens: 21246}`
+  - 测试：`tests/test_team_engine.py` 更新 agent-loop usage 用例；全量 913 passed / 1 skipped
+
 ### 改进
 
 - **LLM 投影快照（`sessions/_audit/`）加保留策略，并可在 Web UI 管理**
