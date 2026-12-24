@@ -493,3 +493,58 @@ def test_validate_team_payload_rejects_unknown_member(monkeypatch):
     err = wt._validate_team_payload({"members": ["nope"], "manager_id": ""})
     assert "不存在" in err
     assert wt._validate_team_payload({"members": ["default"], "manager_id": ""}) == ""
+
+
+# ── 成本可观测：run 级 usage 聚合 ──────────────────────────────
+
+
+def test_run_usage_total_aggregates_steps(tmp_path, monkeypatch):
+    """_run_usage_total 应把各 step 的 usage 汇总成 run 级用量。"""
+    _patch_dirs(monkeypatch, tmp_path)
+    run = eng.create_run("t1", "hi")
+    assert run["usage"] == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    s1 = eng.add_step(run["id"], "a", "sequential")
+    s2 = eng.add_step(run["id"], "b", "sequential")
+    eng.update_step(run["id"], s1["step_id"], {"usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
+    eng.update_step(run["id"], s2["step_id"], {"usage": {"prompt_tokens": 20, "completion_tokens": 7, "total_tokens": 27}})
+    assert eng._run_usage_total(run["id"]) == {"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42}
+
+
+def test_run_usage_total_tolerates_bad_usage(tmp_path, monkeypatch):
+    """缺失/非数字 usage 不应让聚合抛异常。"""
+    _patch_dirs(monkeypatch, tmp_path)
+    run = eng.create_run("t1", "hi")
+    s1 = eng.add_step(run["id"], "a", "sequential")
+    eng.update_step(run["id"], s1["step_id"], {"usage": {"total_tokens": "bad"}})
+    s2 = eng.add_step(run["id"], "b", "sequential")
+    eng.update_step(run["id"], s2["step_id"], {"usage": None})
+    assert eng._run_usage_total(run["id"])["total_tokens"] == 0
+
+
+def test_execute_real_writes_run_usage(tmp_path, monkeypatch):
+    """真实执行结束后 run 记录应带 usage 汇总。"""
+    from codeagent.server import team_worker as tw
+
+    monkeypatch.setattr(
+        tw, "run_member_step_meta",
+        lambda *, agent_id, task, role_prompt="", **kw: ("out", {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}),
+    )
+    _patch_dirs(monkeypatch, tmp_path)
+    run = eng.create_run("t1", "hi")
+    eng._execute_real(run["id"], {"mode": "sequential", "members": [{"id": "a"}, {"id": "b"}]}, "go", False)
+    final = eng.get_run(run["id"])
+    assert final["status"] == eng.RUN_STATUS_DONE
+    assert final["usage"]["total_tokens"] == 10
+    assert final["usage"]["prompt_tokens"] == 6
+
+
+def test_cancel_run_writes_usage(tmp_path, monkeypatch):
+    """手动停止 run 时也应写入 usage 汇总。"""
+    _patch_dirs(monkeypatch, tmp_path)
+    run = eng.create_run("t1", "hi")
+    eng.update_run(run["id"], {"status": eng.RUN_STATUS_RUNNING})
+    s1 = eng.add_step(run["id"], "a", "sequential")
+    eng.update_step(run["id"], s1["step_id"], {"usage": {"total_tokens": 9}})
+    out = eng.cancel_run(run["id"])
+    assert out["status"] == eng.RUN_STATUS_TIMEOUT
+    assert out["usage"]["total_tokens"] == 9

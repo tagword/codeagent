@@ -408,6 +408,11 @@ function _fmtTokens(n) {
 }
 
 function _runUsageTotal(run) {
+  // 优先用后端聚合的 run.usage（成本可观测）；老数据回退到逐 step 求和
+  var ru = run && run.usage;
+  if (ru && typeof ru === 'object' && Number(ru.total_tokens || 0) > 0) {
+    return Number(ru.total_tokens);
+  }
   var total = 0;
   (run && run.steps || []).forEach(function (s) {
     var u = s && s.usage;

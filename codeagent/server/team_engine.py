@@ -176,7 +176,8 @@ def sweep_stale_runs() -> int:
         if now - updated > max_age:
             run_id = f.stem
             with _RUN_LOCK:
-                update_run(run_id, {"status": RUN_STATUS_TIMEOUT, "error": "运行超过时限被标记为超时（后台线程可能已挂起）"})
+                update_run(run_id, {"status": RUN_STATUS_TIMEOUT, "error": "运行超过时限被标记为超时（后台线程可能已挂起）",
+                                    "usage": _run_usage_total(run_id)})
             cleared += 1
     return cleared
 
@@ -202,7 +203,8 @@ def cancel_run(run_id: str) -> dict | None:
     if run is None:
         return None
     if run.get("status") == RUN_STATUS_RUNNING:
-        update_run(run_id, {"status": RUN_STATUS_TIMEOUT, "error": "已被手动停止"})
+        update_run(run_id, {"status": RUN_STATUS_TIMEOUT, "error": "已被手动停止",
+                            "usage": _run_usage_total(run_id)})
     return get_run(run_id)
 
 
@@ -216,6 +218,7 @@ def create_run(team_id: str, user_input: str) -> dict:
         "created_at": time.time(),
         "updated_at": time.time(),
         "steps": [],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     }
     with _RUN_LOCK:
         f = _runs_dir() / f"{run_id}.json"
@@ -418,10 +421,30 @@ def _execute_real(run_id: str, team: dict, user_input: str, simulate: bool) -> N
                 _real_parallel(run_id, members, user_input, error_policy, timeout)
             else:
                 _real_manager(run_id, members, user_input, error_policy, timeout, manager_id)
-        update_run(run_id, {"status": RUN_STATUS_DONE})
+        update_run(run_id, {"status": RUN_STATUS_DONE, "usage": _run_usage_total(run_id)})
     except Exception as exc:  # noqa: BLE001
         logger.exception("team run %s failed", run_id)
-        update_run(run_id, {"status": RUN_STATUS_FAILED, "error": str(exc)})
+        update_run(run_id, {"status": RUN_STATUS_FAILED, "error": str(exc),
+                            "usage": _run_usage_total(run_id)})
+
+
+def _run_usage_total(run_id: str) -> dict:
+    """Aggregate token usage across all steps of a run (成本可观测)。
+
+    Returns ``{prompt_tokens, completion_tokens, total_tokens}``; missing
+    fields default to 0. Written to the run record so callers (API/UI) can
+    see the whole-run cost without re-summing steps.
+    """
+    run = get_run(run_id) or {}
+    agg = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    for step in run.get("steps") or []:
+        u = step.get("usage")
+        if not isinstance(u, dict):
+            continue
+        for k in agg:
+            with contextlib.suppress(TypeError, ValueError):
+                agg[k] += int(u.get(k) or 0)
+    return agg
 
 
 def _agents_root() -> Path:

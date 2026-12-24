@@ -25,6 +25,8 @@ assert(t._fmtTokens(190) === '190 tok', 'fmt 190');
 assert(t._fmtTokens(21246) === '21.2k tok', 'fmt 21246');
 assert(t._fmtTokens(2500000) === '2.5M tok', 'fmt 2.5M');
 assert(t._runUsageTotal({ steps: [{ usage: { total_tokens: 100 } }, { usage: { total_tokens: 50 } }, {}] }) === 150, 'run total');
+assert(t._runUsageTotal({ usage: { total_tokens: 999 }, steps: [{ usage: { total_tokens: 1 } }] }) === 999, 'prefer run.usage');
+assert(t._runUsageTotal({ usage: { total_tokens: 0 }, steps: [{ usage: { total_tokens: 7 } }] }) === 7, 'fallback when run.usage is 0');
 assert(t._stepUsageHtml({ usage: {} }) === '', 'empty usage -> empty');
 assert(t._stepUsageHtml({}) === '', 'no usage -> empty');
 const h = t._stepUsageHtml({ usage: { total_tokens: 21246, prompt_tokens: 21179, completion_tokens: 67, model: 'm' } });
