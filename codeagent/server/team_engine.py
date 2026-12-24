@@ -502,14 +502,14 @@ def _run_member(member, *, task: str, timeout: float | None = None) -> tuple[str
     instead of hanging the run forever (the underlying LLM call cannot be
     interrupted, but the run no longer waits on it).
     """
-    from codeagent.server.team_worker import run_member_step, run_member_step_meta
+    from codeagent.server.team_worker import run_member_step_meta
 
     agent_id = _member_agent_id(member)
     role = _member_role_prompt(member)
 
     def _call() -> tuple[str, dict]:
         if _member_use_agent_loop(member):
-            return run_member_step(
+            return run_member_step_meta(
                 agent_id=agent_id, task=task, role_prompt=role, use_agent_loop=True,
             )
         return run_member_step_meta(agent_id=agent_id, task=task, role_prompt=role)

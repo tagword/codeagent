@@ -158,12 +158,18 @@ def run_member_step_meta(
     llm_id: str = "",
     max_tokens: int | None = None,
     enable_thinking: bool | None = None,
+    use_agent_loop: bool = False,
 ) -> tuple[str, dict]:
     """同 :func:`run_member_step`，但额外返回 token 用量 dict（供成本统计）。
 
     返回 ``(content, usage)``，usage 含 prompt_tokens/completion_tokens/
     total_tokens/model。LLM 调用失败时抛异常（由 engine 记录为 step 失败）。
     """
+    if use_agent_loop:
+        return _run_member_agent_loop(
+            agent_id=agent_id, task=task, role_prompt=role_prompt,
+        )
+
     from codeagent.core.vision_models import resolve_main_llm
 
     llm = resolve_main_llm(llm_id or None)

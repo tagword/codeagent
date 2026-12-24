@@ -454,8 +454,8 @@ def test_agent_loop_member_returns_usage(tmp_path, monkeypatch):
     from codeagent.server import team_worker as tw
 
     monkeypatch.setattr(
-        tw, "run_member_step",
-        lambda *, agent_id, task, role_prompt="", use_agent_loop=False: ("loop-out", {"total_tokens": 42}),
+        tw, "run_member_step_meta",
+        lambda *, agent_id, task, role_prompt="", use_agent_loop=False, **kw: ("loop-out", {"total_tokens": 42}),
     )
     out, usage = eng._run_member({"id": "fe", "use_agent_loop": True}, task="hi")
     assert out == "loop-out"
