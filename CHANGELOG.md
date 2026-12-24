@@ -1,5 +1,14 @@
 # Changelog
 
+### 新增
+
+- **全双工语音对话开关 `CODEAGENT_VOICE_DUPLEX_ENABLED`（默认 `1`）**
+  - `codeagent/core/env.py` 新增 key；`webui_api_helpers._env_chat_specs()` 加入（设置页可读写）
+  - `06e-voice-duplex.js`：启动时读 `/api/ui/env/chat`，为 `0` 时隐藏 dock 的 `#duplexBtn` 并退出当前会话；
+    `window.__voiceDuplex.setEnabled/isEnabled`；监听 `ca:duplex-enabled-changed` 即时生效
+  - 设置页「聊天与会话」新增复选框 `#duplexEnabledChk`，保存后派发 `ca:duplex-enabled-changed`
+  - 测试：`tests/test_voice_duplex.js` 新增 D7（5 断言）；全量 942 passed / 1 skipped
+
 ### 改进
 
 - **团队运行成本可观测：run 级 usage 聚合**
