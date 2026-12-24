@@ -710,6 +710,20 @@ async def run_chat_turn(
                 {"tool": t.get("name", ""), "arguments": t.get("arguments", ""), "result": t.get("result", "")}
                 for t in (tool_trace or [])
             ]
+            # 证据块提前算好：WS 事件与 HTTP 返回共用同一份（此前 WS 事件不带
+            # evidence，纯 WS 渲染的客户端拿不到交付证据）。
+            _evidence_block = ""
+            if with_evidence:
+                try:
+                    from codeagent.server.evidence import build_evidence_appendix
+
+                    _evidence_block = build_evidence_appendix(trace_out_ws)
+                except Exception:
+                    logger.exception("build evidence appendix failed")
+                    _evidence_block = ""
+            if _evidence_block:
+                reply = (reply or "") + "\n" + _evidence_block
+            _ws_text = reply or ""
             if emit_ws and broadcast_fn is not None:
                 with contextlib.suppress(Exception):
                     asyncio.run_coroutine_threadsafe(
@@ -717,9 +731,10 @@ async def run_chat_turn(
                             "type": "text_done",
                             "session_id": session_id,
                             "agent_id": agent_id,
-                            "text": reply or "",
+                            "text": _ws_text,
                             "tool_trace": trace_out_ws,
                             "tools_used": tools_used or [],
+                            "evidence": _evidence_block,
                         }, project_id), main_loop
                     )
                 with contextlib.suppress(Exception):
@@ -728,9 +743,10 @@ async def run_chat_turn(
                             "type": "reply",
                             "session_id": session_id,
                             "agent_id": agent_id,
-                            "text": reply or "",
+                            "text": _ws_text,
                             "tool_trace": trace_out_ws,
                             "tools_used": tools_used or [],
+                            "evidence": _evidence_block,
                         }, project_id), main_loop
                     )
 
@@ -838,20 +854,13 @@ async def run_chat_turn(
                 }
                 for t in tool_trace
             ]
-            # ── 交付证据链：把工具执行轨迹提炼成证据块，附在回复末尾 ──
+            # ── 交付证据链 ──
             # 目的：Agent 说"完成"时给出可验证证据，用户无需再问"验证一下"
             # （数据依据：5293 条用户消息中验证类占 9%，是最大一类）
             # 默认关闭（with_evidence=False），避免改变既有行为。
-            _evidence_block = ""
-            if with_evidence:
-                try:
-                    from codeagent.server.evidence import build_evidence_appendix
-
-                    _evidence_block = build_evidence_appendix(trace_out)
-                except Exception:
-                    logger.exception("build evidence appendix failed")
-                    _evidence_block = ""
-            if _evidence_block:
+            # 证据块已在 WS 广播前算好（见上方 _evidence_block），这里只做兜底：
+            # 无 WS 路径时同样确保回复末尾带上证据。
+            if _evidence_block and _evidence_block not in (reply or ""):
                 reply = (reply or "") + "\n" + _evidence_block
             # ── Token 用量精确计算（基于 API 返回的 usage） ──
             _acc = {}

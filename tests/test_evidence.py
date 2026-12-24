@@ -336,3 +336,17 @@ def test_real_scenario_v3():
     assert "87 通过" in txt
     assert "1 失败" in txt
     assert txt.count("代码检查通过") == 1, "lint 未去重"
+
+
+# ---------- 回归：WS 广播带 evidence 字段 ----------
+def test_ws_text_done_and_reply_carry_evidence():
+    """text_done / reply 两个 WS 事件都应带 evidence 字段（此前只有 HTTP 返回有）。"""
+    import inspect
+
+    from codeagent.server import chat_turn
+
+    src = inspect.getsource(chat_turn.run_chat_turn)
+    # 两个事件 payload 都含 evidence 键
+    assert src.count('"evidence": _evidence_block') >= 2
+    # 证据块在 WS 广播前计算（_evidence_block 赋值早于 text_done 广播）
+    assert src.index("_evidence_block = build_evidence_appendix") < src.index('"type": "text_done"')
