@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from codeagent.tools.agent_tools import reset_agent_tools_cache
 from seed.core.llm_sess import list_stored_sessions_meta
 
 from .webui_handlers_agentmeta import (
@@ -154,6 +155,7 @@ def build_agents_routes(project_root: Path) -> list[Route]:
             )
         except Exception:
             logger.warning("failed to register new agent '%s' in AgentRegistry", agent_id, exc_info=True)
+        reset_agent_tools_cache()
         return JSONResponse({"agent": {"id": agent_id, "name": agent_id}}, status_code=201)
 
     async def api_agents_get(request: Request) -> JSONResponse:
@@ -217,6 +219,7 @@ def build_agents_routes(project_root: Path) -> list[Route]:
                 tools_file.write_text(json.dumps(tools, indent=2, ensure_ascii=False), encoding="utf-8")
             else:
                 tools_file.unlink(missing_ok=True)
+        reset_agent_tools_cache()
         return JSONResponse({"agent": {"id": safe_id, "name": safe_id}})
 
     async def api_agents_delete(request: Request) -> JSONResponse:
@@ -234,6 +237,7 @@ def build_agents_routes(project_root: Path) -> list[Route]:
         # Recursive delete
         import shutil
         shutil.rmtree(ad, ignore_errors=True)
+        reset_agent_tools_cache()
         return JSONResponse({"detail": "deleted"})
 
     async def api_agents_sessions(request: Request) -> JSONResponse:
