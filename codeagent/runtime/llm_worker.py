@@ -102,15 +102,27 @@ class LLMWorker:
 
         _chat_ctx_token = set_active_chat_ctx(aid, self.project_id or "", sid)
         try:
-            reply, meta, tools_used, tool_trace, loop_meta = asyncio.run(
-                run_llm_tool_loop(
-                    llm,
-                    exe,
-                    messages=api_msgs,
-                    registry=reg,
-                    max_tool_rounds=max_tool_rounds,
-                )
+            from seed.core.usage_accumulator import (
+                begin_usage_accumulation,
+                end_usage_accumulation,
+                reset_usage_accumulation,
             )
+
+            _usage_token = begin_usage_accumulation()
+            try:
+                reply, meta, tools_used, tool_trace, loop_meta = asyncio.run(
+                    run_llm_tool_loop(
+                        llm,
+                        exe,
+                        messages=api_msgs,
+                        registry=reg,
+                        max_tool_rounds=max_tool_rounds,
+                    )
+                )
+            except Exception:
+                reset_usage_accumulation(_usage_token)
+                raise
+            _usage_summary = end_usage_accumulation(_usage_token)
             # Find the true boundary: pre-loop messages from build_api_projection_messages
             # all have _source_idx (survives mid-loop compact). New messages generated
             # during the tool loop don't have it.
@@ -125,6 +137,8 @@ class LLMWorker:
             persist_chat_session(chat_sess, aid)
             out_meta = dict(meta or {})
             out_meta.update(loop_meta or {})
+            if _usage_summary:
+                out_meta["usage_summary"] = _usage_summary
             out_meta["agent_id"] = aid
             out_meta["tools_used"] = tools_used
             out_meta["tool_trace"] = tool_trace

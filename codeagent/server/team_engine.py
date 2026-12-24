@@ -278,6 +278,7 @@ def add_step(run_id: str, agent_id: str, step_type: str) -> dict | None:
             "input": "",
             "output": "",
             "created_at": time.time(),
+            "usage": {},
         }
         run["steps"].append(step)
         update_run(run_id, {"steps": run["steps"]})
