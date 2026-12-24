@@ -278,6 +278,15 @@
                       <input type="checkbox" id="duplexEnabledChk"/>
                       <span>启用全双工语音对话（显示「语音对话」按钮）</span>
                     </label>
+                    <label class="checkbox-row compose__field--wide" title="声纹锁：全双工语音先做本地声纹校验，不是你的声音直接忽略（需先录制声纹）">
+                      <input type="checkbox" id="voiceLockChk" disabled/>
+                      <span>声纹锁（全双工只响应我的声音）</span>
+                    </label>
+                    <div class="compose__field--wide voice-lock-row">
+                      <button type="button" class="btn btn--ghost btn--sm" id="voiceLockEnrollBtn" disabled>录制我的声纹（5 秒）</button>
+                      <button type="button" class="btn btn--ghost btn--sm" id="voiceLockClearBtn" hidden>清除声纹</button>
+                      <span class="compose__field-hint" id="voiceLockHint">声纹加载中…</span>
+                    </div>
                     <p class="compose__field-hint compose__field--wide" id="ttsVoiceHint">
                       Token Plan Key 可聊天；MiniMax 朗读需在配置页填写「开放平台按量 API Key」。
                     </p>

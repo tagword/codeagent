@@ -172,3 +172,81 @@ async def api_audio_transcribe(request: Request):
         return JSONResponse({"detail": f"audio transcribe error: {e}"}, status_code=500)
 
     return JSONResponse({"text": text})
+
+
+# ---------------------------------------------------------------- 本地声纹（主人声音校验）
+
+
+async def _read_pcm_body(request: Request):
+    """解析 {audio_base64, sample_rate} 并校验；返回 (pcm, error_response|None)。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return None, JSONResponse({"detail": "invalid json"}, status_code=400)
+    if not isinstance(body, dict):
+        return None, JSONResponse({"detail": "invalid json"}, status_code=400)
+    audio_b64 = body.get("audio_base64")
+    if not isinstance(audio_b64, str) or not audio_b64.strip():
+        return None, JSONResponse({"detail": "audio_base64 required"}, status_code=400)
+    try:
+        sample_rate = int(body.get("sample_rate") or SAMPLE_RATE)
+    except (TypeError, ValueError):
+        return None, JSONResponse({"detail": "invalid sample_rate"}, status_code=400)
+    if sample_rate != SAMPLE_RATE:
+        return None, JSONResponse({"detail": f"sample_rate must be {SAMPLE_RATE}"}, status_code=400)
+    try:
+        pcm = _decode_pcm(audio_b64)
+    except (binascii.Error, ValueError):
+        return None, JSONResponse({"detail": "invalid audio_base64"}, status_code=400)
+    if not pcm:
+        return None, JSONResponse({"detail": "empty audio"}, status_code=400)
+    if len(pcm) % 2:
+        return None, JSONResponse({"detail": "pcm must be 16bit aligned"}, status_code=400)
+    if len(pcm) > MAX_PCM_BYTES:
+        return None, JSONResponse({"detail": "audio too long"}, status_code=413)
+    return pcm, None
+
+
+async def api_voiceprint_status(request: Request):
+    from codeagent.core import voiceprint
+
+    return JSONResponse(voiceprint.status())
+
+
+async def api_voiceprint_enroll(request: Request):
+    from codeagent.core import voiceprint
+
+    pcm, err = await _read_pcm_body(request)
+    if err is not None:
+        return err
+    try:
+        res = await asyncio.to_thread(voiceprint.enroll, pcm)
+    except ValueError as e:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+    except Exception as e:
+        logger.exception("voiceprint enroll failed")
+        return JSONResponse({"detail": f"声纹注册失败：{e}"}, status_code=500)
+    return JSONResponse(res)
+
+
+async def api_voiceprint_verify(request: Request):
+    from codeagent.core import voiceprint
+
+    pcm, err = await _read_pcm_body(request)
+    if err is not None:
+        return err
+    try:
+        res = await asyncio.to_thread(voiceprint.verify, pcm)
+    except ValueError as e:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+    except Exception as e:
+        logger.exception("voiceprint verify failed")
+        return JSONResponse({"detail": f"声纹校验失败：{e}"}, status_code=500)
+    return JSONResponse(res)
+
+
+async def api_voiceprint_clear(request: Request):
+    from codeagent.core import voiceprint
+
+    removed = await asyncio.to_thread(voiceprint.clear)
+    return JSONResponse({"ok": True, "removed": removed, **voiceprint.status()})

@@ -1,0 +1,264 @@
+/* 06h-voice-lock.js — 声纹锁：全双工语音只响应主人声音。
+ *
+ * 后端 /api/audio/voiceprint*（本地 CAM++ ONNX 声纹，不走火山；火山只有管理接口无比对）
+ * - 录制 5 秒声纹 → POST /api/audio/voiceprint/enroll（存 ~/.codeagent/voiceprint/owner.json）
+ * - 全双工每句语音先 POST /api/audio/voiceprint/verify，score < threshold 就忽略
+ * - 开关存 localStorage `oa_voiceprint_enabled`；未注册时开关禁用
+ * 测试钩子：window.__voiceLock = {isEnabled, setEnabled, verifyPcm, refresh, status, __setStatus, __startEnroll}
+ */
+(function initVoiceLock() {
+  var LS_KEY = 'oa_voiceprint_enabled';
+  var ENROLL_SECONDS = 5;
+  var st = {
+    enabled: false,
+    available: false,
+    enrolled: false,
+    threshold: 0.42,
+    updatedAt: null,
+    durationMs: null
+  };
+  var recording = false;
+
+  function $(id) { return document.getElementById(id); }
+  var chk = $('voiceLockChk');
+  var enrollBtn = $('voiceLockEnrollBtn');
+  var clearBtn = $('voiceLockClearBtn');
+  var hint = $('voiceLockHint');
+
+  function setHint(text) {
+    if (hint) hint.textContent = text;
+  }
+
+  function fmtAt(s) {
+    if (!s) return '';
+    return String(s).slice(5, 16);   // MM-DD HH:MM
+  }
+
+  function render() {
+    if (chk) {
+      chk.disabled = !st.available || !st.enrolled || recording;
+      chk.checked = !!(st.enrolled && st.enabled);
+    }
+    if (clearBtn) clearBtn.hidden = !st.enrolled || recording;
+    if (enrollBtn) {
+      enrollBtn.disabled = recording || !st.available;
+      enrollBtn.textContent = st.enrolled ? '重新录制我的声纹（5 秒）' : '录制我的声纹（5 秒）';
+    }
+    if (recording) return;
+    if (!st.available) {
+      setHint('声纹模型不可用（缺少本地 CAM++ 模型或 onnxruntime）');
+    } else if (!st.enrolled) {
+      setHint('尚未注册声纹：先录 5 秒你的声音');
+    } else {
+      setHint('声纹已注册' + (st.updatedAt ? '（' + fmtAt(st.updatedAt) + '）' : '')
+        + (st.enabled ? ' · 已开启，全双工只响应你的声音' : ' · 未开启'));
+    }
+  }
+
+  function isEnabled() {
+    return !!(st.enabled && st.enrolled && st.available);
+  }
+
+  function setEnabled(on) {
+    st.enabled = !!on && st.enrolled;
+    try { localStorage.setItem(LS_KEY, st.enabled ? '1' : '0'); } catch (_) {}
+    render();
+  }
+
+  function applyStatus(j) {
+    if (!j || typeof j !== 'object') return;
+    st.available = !!j.available;
+    st.enrolled = !!j.enrolled;
+    st.threshold = typeof j.threshold === 'number' ? j.threshold : st.threshold;
+    st.updatedAt = j.updated_at || null;
+    st.durationMs = j.duration_ms || null;
+    if (!st.enrolled) st.enabled = false;
+    render();
+  }
+
+  async function refresh() {
+    try {
+      var ls = '0';
+      try { ls = localStorage.getItem(LS_KEY) || '0'; } catch (_) {}
+      st.enabled = ls === '1';
+      if (typeof fetch !== 'function') { render(); return st; }
+      var resp = await fetch('/api/audio/voiceprint', { credentials: 'same-origin' });
+      if (resp.ok) applyStatus(await resp.json());
+      else render();
+    } catch (_) {
+      render();
+    }
+    return st;
+  }
+
+  /** 校验一句语音是否主人。返回 {ok:boolean, score, reason} */
+  async function verifyPcm(audioBase64) {
+    if (!audioBase64) return { ok: false, reason: 'empty' };
+    try {
+      var resp = await fetch('/api/audio/voiceprint/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ audio_base64: audioBase64, sample_rate: 16000 })
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) return { ok: false, reason: 'error', detail: data.detail || '' };
+      if (data.match === true) return { ok: true, score: data.score, reason: '' };
+      if (data.match === null) return { ok: false, reason: 'not_enrolled' };
+      var reason = data.reason || 'mismatch';
+      return { ok: false, score: data.score, reason: reason };
+    } catch (_) {
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  function mergeChunks(chunks, total) {
+    var out = new Float32Array(total);
+    var off = 0;
+    for (var i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].length;
+    }
+    return out;
+  }
+
+  async function startEnroll() {
+    if (recording) return;
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setHint('当前浏览器不支持录音');
+      return;
+    }
+    recording = true;
+    render();
+    setHint('准备录音…');
+    var stream = null;
+    var ctx = null;
+    var proc = null;
+    var src = null;
+    var done = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
+      });
+      ctx = new AudioCtx();
+      src = ctx.createMediaStreamSource(stream);
+      proc = ctx.createScriptProcessor(4096, 1, 1);
+      var rate = ctx.sampleRate || 48000;
+      var chunks = [];
+      var total = 0;
+      var target = Math.round(ENROLL_SECONDS * rate);
+
+      var finish = async function () {
+        if (done) return;
+        done = true;
+        recording = false;
+        try { proc.onaudioprocess = null; } catch (_) {}
+        try { src.disconnect(); proc.disconnect(); } catch (_) {}
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (_) {}
+        try { if (ctx && ctx.close) ctx.close(); } catch (_) {}
+        var merged = mergeChunks(chunks, total);
+        if (!merged.length) {
+          render();
+          setHint('没录到声音，请重试');
+          return;
+        }
+        var b64 = '';
+        try {
+          var i16 = voiceResampleToInt16(merged, rate, 16000);
+          b64 = voiceInt16ToBase64(i16);
+        } catch (_) { b64 = ''; }
+        if (!b64) {
+          render();
+          setHint('录音编码失败，请重试');
+          return;
+        }
+        recording = true;
+        render();
+        setHint('正在计算声纹…');
+        try {
+          var resp = await fetch('/api/audio/voiceprint/enroll', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ audio_base64: b64, sample_rate: 16000 })
+          });
+          var data = await resp.json().catch(function () { return {}; });
+          if (!resp.ok) {
+            recording = false;
+            render();
+            setHint('声纹注册失败：' + (data.detail || resp.statusText || resp.status));
+            return;
+          }
+          recording = false;
+          st.enabled = true;
+          try { localStorage.setItem(LS_KEY, '1'); } catch (_) {}
+          applyStatus(data);
+          setHint('声纹已注册并开启' + (st.updatedAt ? '（' + fmtAt(st.updatedAt) + '）' : ''));
+        } catch (_) {
+          recording = false;
+          render();
+          setHint('声纹注册失败：网络错误');
+        }
+      };
+
+      proc.onaudioprocess = function (ev) {
+        if (done) return;
+        var buf = ev.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(buf));
+        total += buf.length;
+        var sec = Math.min(ENROLL_SECONDS, total / rate);
+        setHint('正在录音 ' + sec.toFixed(1) + 's / ' + ENROLL_SECONDS + 's：请自然说话（可读一段文字）');
+        if (total >= target) finish();
+      };
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      if (ctx.resume) { try { ctx.resume(); } catch (_) {} }
+    } catch (e) {
+      recording = false;
+      try { if (proc) proc.onaudioprocess = null; } catch (_) {}
+      try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (_) {}
+      try { if (ctx && ctx.close) ctx.close(); } catch (_) {}
+      render();
+      setHint('无法录音：' + (e && e.message ? e.message : '麦克风不可用'));
+    }
+  }
+
+  async function clearProfile() {
+    if (recording) return;
+    try {
+      var resp = await fetch('/api/audio/voiceprint', {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (resp.ok) {
+        st.enabled = false;
+        try { localStorage.setItem(LS_KEY, '0'); } catch (_) {}
+        applyStatus(data);
+        setHint('已清除声纹');
+      } else {
+        setHint('清除失败：' + (data.detail || resp.status));
+      }
+    } catch (_) {
+      setHint('清除失败：网络错误');
+    }
+  }
+
+  if (chk) chk.addEventListener('change', function () { setEnabled(chk.checked); });
+  if (enrollBtn) enrollBtn.addEventListener('click', function () { startEnroll(); });
+  if (clearBtn) clearBtn.addEventListener('click', function () { clearProfile(); });
+
+  window.__voiceLock = {
+    isEnabled: isEnabled,
+    setEnabled: setEnabled,
+    verifyPcm: verifyPcm,
+    refresh: refresh,
+    status: function () { return st; },
+    __startEnroll: startEnroll,
+    __clearProfile: clearProfile,
+    __setStatus: function (j) { applyStatus(j); }
+  };
+
+  refresh();
+})();

@@ -2,6 +2,22 @@
 
 ### 新增
 
+- **声纹锁：全双工语音只听主人声音（本地 CAM++ 声纹）**
+  - 背景：火山声纹只有管理接口（注册/查询/删除）无比对/识别接口，本地用 CAM++ ONNX 完成比对
+  - 新增 `codeagent/core/voiceprint.py`：80 维 Kaldi fbank + CMN → CAM++（28MB ONNX，192 维 embedding）
+    → 余弦相似度；档案 `~/.codeagent/voiceprint/owner.json`（0600）；模型
+    `~/.codeagent/models/voiceprint/campplus_cn.onnx`
+  - 寄存器：`CODEAGENT_VOICEPRINT_MODEL` / `CODEAGENT_VOICEPRINT_DIR` /
+    `CODEAGENT_VOICEPRINT_THRESHOLD`（默认 0.42；官方示例 0.31；实测同人 0.60 / 异人 0.02~0.09）
+  - 路由：`GET|DELETE /api/audio/voiceprint`、`POST /api/audio/voiceprint/enroll`（3~30s）、
+    `POST /api/audio/voiceprint/verify`（<0.6s 判 too_short）
+  - 前端：新增 `06h-voice-lock.js` + `06h-voice-lock.css`；朗读面板新增「声纹锁」复选框、
+    「录制我的声纹（5 秒）」/「清除声纹」按钮与状态提示；`06e-voice-duplex.js` 的
+    `transcribeAndSend` 在送 ASR 之前先做声纹校验，不匹配/太短/校验失败一律忽略（fail-closed）
+  - 测试：`tests/test_voiceprint.py` 14 项、`tests/test_voice_lock.js` 25 项；全量 960 passed / 1 skipped
+
+### 新增
+
 - **全双工语音对话开关 `CODEAGENT_VOICE_DUPLEX_ENABLED`（默认 `1`）**
   - `codeagent/core/env.py` 新增 key；`webui_api_helpers._env_chat_specs()` 加入（设置页可读写）
   - `06e-voice-duplex.js`：启动时读 `/api/ui/env/chat`，为 `0` 时隐藏 dock 的 `#duplexBtn` 并退出当前会话；

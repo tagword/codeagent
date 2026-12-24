@@ -901,6 +901,26 @@ function duplexIsMeaningful(text) {
   // ---------- 识别 + 自动发送 ----------
 
   async function transcribeAndSend(audioBase64) {
+    // 声纹锁（06h）：全双工只听主人声音；不匹配就不送 ASR，直接忽略
+    if (window.__voiceLock && typeof window.__voiceLock.isEnabled === 'function'
+        && window.__voiceLock.isEnabled()) {
+      var lockRes = null;
+      try { lockRes = await window.__voiceLock.verifyPcm(audioBase64); } catch (_) { lockRes = null; }
+      if (!active) return;
+      if (!lockRes || !lockRes.ok) {
+        var why = (lockRes && lockRes.reason === 'too_short')
+          ? '语音太短，无法验证声纹，已忽略'
+          : ((lockRes && lockRes.reason === 'error') ? '声纹校验失败，已忽略' : '不是主人的声音，已忽略');
+        if (bargeCand) {
+          var prevCand = bargeCand;
+          bargeCand = null;
+          abandonBargeCandidateRestore(prevCand);
+        }
+        setStatus(state, why);
+        beep(300, 0.09);
+        return;
+      }
+    }
     var fromState = state;
     if (bargeCand) setStatus(fromState, duplexStatusLabel('transcribing'), true);
     else if (fromState === 'capturing') setStatus('transcribing', duplexStatusLabel('transcribing'));

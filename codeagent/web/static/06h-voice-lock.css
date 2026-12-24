@@ -1,0 +1,13 @@
+/* 06h-voice-lock.css — 朗读面板里的声纹锁行 */
+.voice-lock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.voice-lock-row .compose__field-hint {
+  flex: 1 1 100%;
+  margin: 0;
+  line-height: 1.45;
+  word-break: break-word;
+}
