@@ -276,8 +276,20 @@ async def api_voiceprint_verify(request: Request):
     pcm, err = await _read_pcm_body(request)
     if err is not None:
         return err
+    verify_pcm = None
+    with contextlib.suppress(Exception):
+        b = await request.json()
+        if isinstance(b, dict) and isinstance(b.get("verify_audio_base64"), str):
+            vp = _decode_pcm(b["verify_audio_base64"])
+            if vp and not (len(vp) % 2) and len(vp) <= MAX_PCM_BYTES:
+                verify_pcm = vp
     try:
-        res = await svc.verify(pcm)
+        res = await svc.verify(pcm, verify_pcm=verify_pcm)
+        logger.info(
+            "voiceprint verify: match=%s score=%s thr=%s dur=%s reason=%s",
+            res.get("match"), res.get("score"), res.get("threshold"),
+            res.get("duration_ms"), res.get("reason"),
+        )
     except ValueError as e:
         return JSONResponse({"detail": str(e)}, status_code=400)
     except (voiceprint_volc.VolcVoiceprintError, volc_asr.VolcAsrError) as e:
@@ -301,10 +313,24 @@ async def api_voiceprint_transcribe(request: Request):
     if err is not None:
         return err
     language = str((body or {}).get("language") or "zh-CN").strip() or "zh-CN"
+    verify_pcm = None
+    vb64 = (body or {}).get("verify_audio_base64")
+    if isinstance(vb64, str) and vb64.strip():
+        with contextlib.suppress(binascii.Error, ValueError):
+            vp = _decode_pcm(vb64)
+            if vp and not (len(vp) % 2) and len(vp) <= MAX_PCM_BYTES:
+                verify_pcm = vp
     if not volc_asr.volc_asr_configured():
         return _missing_speech_config()
     try:
-        res = await svc.recognize_with_lock(pcm, sample_rate=SAMPLE_RATE, language=language)
+        res = await svc.recognize_with_lock(
+            pcm, sample_rate=SAMPLE_RATE, language=language, verify_pcm=verify_pcm
+        )
+        logger.info(
+            "voiceprint lock: match=%s score=%s thr=%s dur=%s reason=%s",
+            res.get("match"), res.get("score"), res.get("threshold"),
+            res.get("duration_ms"), res.get("reason"),
+        )
     except (voiceprint_volc.VolcVoiceprintError, volc_asr.VolcAsrError) as e:
         logger.warning("voiceprint transcribe failed: %s", e)
         return JSONResponse({"detail": f"语音识别失败：{e}"}, status_code=502)

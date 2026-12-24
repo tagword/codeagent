@@ -24,9 +24,11 @@ from codeagent.core import voiceprint, voiceprint_volc, volc_asr
 logger = logging.getLogger(__name__)
 
 PROVIDERS = ("volc", "campplus")
-DEFAULT_THRESHOLDS = {"volc": 0.5, "campplus": 0.42}
+DEFAULT_THRESHOLDS = {"volc": 0.35, "campplus": 0.42}
 MIN_VERIFY_MS = int(voiceprint.MIN_VERIFY_SECONDS * 1000)
 MAX_ENROLL_SECONDS = 30
+# 全双工语音锁：声纹相似度在短音频（<4.5s）上波动大，短句低分不直接判"不是主人"
+MIN_CONFIDENT_VERIFY_MS = 4500
 
 
 # ---------------------------------------------------------------- 档案
@@ -205,7 +207,10 @@ def _volc_result(sim: float | None, thr: float, dur: int) -> dict:
     }
 
 
-async def verify(pcm: bytes, *, sample_rate: int = 16000, language: str = "zh-CN") -> dict:
+async def verify(
+    pcm: bytes, *, sample_rate: int = 16000, language: str = "zh-CN",
+    verify_pcm: bytes | None = None,
+) -> dict:
     prof = read_profile()
     if prof is None:
         prov = resolve_provider(None)
@@ -215,16 +220,17 @@ async def verify(pcm: bytes, *, sample_rate: int = 16000, language: str = "zh-CN
     thr = threshold(prov)
     if not provider_available(prov):
         raise ValueError(f"声纹引擎不可用：{prov}")
-    dur = voiceprint.duration_ms(pcm)
+    vp = verify_pcm if (verify_pcm and len(verify_pcm) > len(pcm)) else pcm
+    dur = voiceprint.duration_ms(vp)
     if dur < MIN_VERIFY_MS:
         return {"match": False, "enrolled": True, "score": None, "threshold": thr,
                 "duration_ms": dur, "reason": "too_short"}
     if prov == "volc":
         r = await voiceprint_volc.recognize(
-            pcm, prof["speak_id"], sample_rate=sample_rate, language=language
+            vp, prof["speak_id"], sample_rate=sample_rate, language=language
         )
         return _volc_result(r.get("similarity"), thr, dur)
-    return await asyncio.to_thread(voiceprint.verify, pcm)
+    return await asyncio.to_thread(voiceprint.verify, vp)
 
 
 async def _transcribe(pcm: bytes, *, sample_rate: int, language: str) -> str:
@@ -232,9 +238,15 @@ async def _transcribe(pcm: bytes, *, sample_rate: int, language: str) -> str:
 
 
 async def recognize_with_lock(
-    pcm: bytes, *, sample_rate: int = 16000, language: str = "zh-CN"
+    pcm: bytes, *, sample_rate: int = 16000, language: str = "zh-CN",
+    verify_pcm: bytes | None = None,
 ) -> dict:
-    """一次调用同时得到「文本 + 声纹判定」（全双工语音锁用，省一次 ASR）。"""
+    """一次调用同时得到「文本 + 声纹判定」（全双工语音锁用，省一次 ASR）。
+
+    verify_pcm：可选的「更长声纹窗口」（前端滚动累积的最近若干句），只用于声纹比对，
+    文本仍取 pcm 这一句。短句（3 秒左右）在火山声纹上得分波动很大（同一人 0.29~0.59），
+    用 6~8 秒窗口能把本主稳定拉到 0.5 以上、其他人仍在 0.1 左右。
+    """
     prof = read_profile()
     prov = (prof or {}).get("provider")
     if prof is None or not provider_available(prov):
@@ -244,7 +256,8 @@ async def recognize_with_lock(
             "threshold": threshold(resolve_provider(prof)), "reason": "not_enrolled",
         }
     thr = threshold(prov)
-    dur = voiceprint.duration_ms(pcm)
+    vp = verify_pcm if (verify_pcm and len(verify_pcm) > len(pcm)) else pcm
+    dur = voiceprint.duration_ms(vp)
     if dur < MIN_VERIFY_MS:
         return {
             "text": "", "match": False, "enrolled": True, "score": None,
@@ -252,15 +265,23 @@ async def recognize_with_lock(
         }
     if prov == "volc":
         r = await voiceprint_volc.recognize(
-            pcm, prof["speak_id"], sample_rate=sample_rate, language=language
+            vp, prof["speak_id"], sample_rate=sample_rate, language=language
         )
         res = _volc_result(r.get("similarity"), thr, dur)
+        if not res["match"] and dur < MIN_CONFIDENT_VERIFY_MS:
+            res["reason"] = "collecting"
+        if not res["match"]:
+            text = ""
+        elif vp is pcm:
+            text = r.get("text") or ""
+        else:
+            text = await _transcribe(pcm, sample_rate=sample_rate, language=language)
         return {
-            "text": (r.get("text") or "") if res["match"] else "",
+            "text": text,
             "match": res["match"], "enrolled": True, "score": res["score"],
             "threshold": thr, "duration_ms": dur, "reason": res["reason"],
         }
-    v = await asyncio.to_thread(voiceprint.verify, pcm)
+    v = await asyncio.to_thread(voiceprint.verify, vp)
     if not v.get("match"):
         return {
             "text": "", "match": False, "enrolled": True, "score": v.get("score"),

@@ -206,6 +206,40 @@ def test_recognize_with_lock_volc_single_call(env, monkeypatch):
     assert calls == ["sid-1"]
 
 
+def test_recognize_with_lock_uses_longer_verify_window(env, monkeypatch):
+    _fake_register(monkeypatch)
+    svc.enroll(_pcm(6), audio_url="https://ca.wuuer.com/a.wav")
+    seen = []
+
+    async def fake_recognize(pcm, speak_id, **kw):
+        seen.append(len(pcm))
+        return {"text": "窗口转写", "similarity": 0.55, "name": "owner"}
+
+    async def fake_long(pcm, *, sample_rate=16000, language="zh-CN", timeout=30.0):
+        return "这一句"
+
+    from codeagent.core import volc_asr
+
+    monkeypatch.setattr(vv, "recognize", fake_recognize)
+    monkeypatch.setattr(volc_asr, "transcribe_long", fake_long)
+    r = asyncio.run(svc.recognize_with_lock(_pcm(3.0), verify_pcm=_pcm(7.0)))
+    assert r["match"] is True and r["score"] == 0.55
+    assert seen == [len(_pcm(7.0))], "声纹比对用长窗口"
+    assert r["text"] == "这一句", "文本只取当前句"
+
+
+def test_recognize_with_lock_short_mismatch_is_collecting(env, monkeypatch):
+    _fake_register(monkeypatch)
+    svc.enroll(_pcm(6), audio_url="https://ca.wuuer.com/a.wav")
+
+    async def fake_recognize(pcm, speak_id, **kw):
+        return {"text": "x", "similarity": 0.3, "name": "owner"}
+
+    monkeypatch.setattr(vv, "recognize", fake_recognize)
+    r = asyncio.run(svc.recognize_with_lock(_pcm(3.0)))
+    assert r["match"] is False and r["reason"] == "collecting" and r["text"] == ""
+
+
 def test_recognize_with_lock_not_enrolled_transcribes_only(env, monkeypatch):
     async def fake_long(pcm, *, sample_rate=16000, language="zh-CN", timeout=30.0):
         return "只转写"

@@ -20,6 +20,11 @@
     durationMs: null
   };
   var recording = false;
+  // 自动注册：全双工每说出的一句有效语音喂进来，攒够 ENROLL_SECONDS 自动注册（免按按钮）
+  var autoBuf = [];
+  var autoSamples = 0;
+  var autoAt = 0;
+  var autoBusy = false;
 
   function $(id) { return document.getElementById(id); }
   var chk = $('voiceLockChk');
@@ -50,7 +55,7 @@
     if (!st.available) {
       setHint('声纹不可用：未配置火山凭据，且本地 CAM++ 模型/onnxruntime 不可用');
     } else if (!st.enrolled) {
-      setHint('尚未注册声纹：先录 6 秒你的声音');
+      setHint('尚未注册声纹：直接说话满 6 秒会自动注册，也可点按钮录 6 秒');
     } else {
       setHint('声纹已注册' + (st.updatedAt ? '（' + fmtAt(st.updatedAt) + '）' : '')
         + (st.provider ? ' · ' + providerLabel(st.provider) : '')
@@ -100,14 +105,16 @@
   }
 
   /** 校验一句语音是否主人。返回 {ok:boolean, score, reason} */
-  async function verifyPcm(audioBase64) {
+  async function verifyPcm(audioBase64, verifyBase64) {
     if (!audioBase64) return { ok: false, reason: 'empty' };
     try {
+      var payload = { audio_base64: audioBase64, sample_rate: 16000 };
+      if (verifyBase64) payload.verify_audio_base64 = verifyBase64;
       var resp = await fetch('/api/audio/voiceprint/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ audio_base64: audioBase64, sample_rate: 16000 })
+        body: JSON.stringify(payload)
       });
       var data = await resp.json().catch(function () { return {}; });
       if (!resp.ok) return { ok: false, reason: 'error', detail: data.detail || '' };
@@ -121,18 +128,20 @@
   }
 
   /** 一步拿到「文本 + 声纹判定」。返回 {ok:boolean, text, score, reason}（fail-closed） */
-  async function transcribe(audioBase64, language) {
+  async function transcribe(audioBase64, language, verifyBase64) {
     if (!audioBase64) return { ok: false, text: '', reason: 'empty' };
     try {
+      var payload = {
+        audio_base64: audioBase64,
+        sample_rate: 16000,
+        language: language || 'zh-CN'
+      };
+      if (verifyBase64) payload.verify_audio_base64 = verifyBase64;
       var resp = await fetch('/api/audio/voiceprint/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({
-          audio_base64: audioBase64,
-          sample_rate: 16000,
-          language: language || 'zh-CN'
-        })
+        body: JSON.stringify(payload)
       });
       var data = await resp.json().catch(function () { return {}; });
       if (!resp.ok) return { ok: false, text: '', reason: 'error', detail: data.detail || '' };
@@ -140,10 +149,94 @@
         return { ok: true, text: String(data.text || ''), score: data.score, reason: '' };
       }
       if (data.match === null) return { ok: false, text: '', reason: 'not_enrolled' };
-      return { ok: false, text: '', score: data.score, reason: data.reason || 'mismatch' };
+      return { ok: false, text: '', score: data.score, threshold: data.threshold,
+        reason: data.reason || 'mismatch' };
     } catch (_) {
       return { ok: false, text: '', reason: 'error' };
     }
+  }
+
+  function b64ToI16(b64) {
+    var bin;
+    try { bin = atob(String(b64 || '')); } catch (_) { return new Int16Array(0); }
+    var n = bin.length >> 1;
+    var out = new Int16Array(n);
+    for (var i = 0; i < n; i++) {
+      var v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+      out[i] = (v & 0x8000) ? v - 0x10000 : v;
+    }
+    return out;
+  }
+
+  function i16ToB64(i16) {
+    var n = i16.length;
+    var s = '';
+    for (var i = 0; i < n; i++) {
+      var v = i16[i] & 0xffff;
+      s += String.fromCharCode(v & 0xff, v >> 8);
+    }
+    return btoa(s);
+  }
+
+  function resetAuto() {
+    autoBuf = [];
+    autoSamples = 0;
+    autoAt = 0;
+  }
+
+  async function finishAutoEnroll() {
+    if (autoBusy) return;
+    autoBusy = true;
+    var total = Math.min(autoSamples, ENROLL_SECONDS * 16000);
+    var merged = new Int16Array(total);
+    var off = 0;
+    for (var i = 0; i < autoBuf.length && off < total; i++) {
+      var take = Math.min(autoBuf[i].length, total - off);
+      merged.set(autoBuf[i].subarray(0, take), off);
+      off += take;
+    }
+    var sec = total / 16000;
+    resetAuto();
+    setHint('正在用你刚才的话注册声纹…');
+    try {
+      var resp = await fetch('/api/audio/voiceprint/enroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ audio_base64: i16ToB64(merged), sample_rate: 16000 })
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      autoBusy = false;
+      if (!resp.ok) {
+        setHint('自动注册声纹失败：' + (data.detail || resp.statusText || resp.status));
+        render();
+        return;
+      }
+      st.enabled = true;
+      try { localStorage.setItem(LS_KEY, '1'); } catch (_) {}
+      applyStatus(data);
+      setHint('已用你的声音自动注册声纹并开启（' + sec.toFixed(1) + 's）');
+    } catch (_) {
+      autoBusy = false;
+      render();
+      setHint('自动注册声纹失败：网络错误');
+    }
+  }
+
+  /** 全双工喂进一句已识别的用户语音（16k int16 base64）；未注册时攒够 6 秒自动注册 */
+  function feedUtterance(audioBase64) {
+    if (!audioBase64 || st.enrolled || !st.available || recording || autoBusy) return;
+    var i16 = b64ToI16(audioBase64);
+    var dur = i16.length / 16000;
+    if (dur < 0.4) return;
+    if (autoAt && Date.now() - autoAt > 600000) resetAuto();
+    if (autoSamples >= ENROLL_SECONDS * 16000) return;
+    autoAt = Date.now();
+    autoBuf.push(i16);
+    autoSamples += i16.length;
+    var got = autoSamples / 16000;
+    setHint('正用你的说话自动注册声纹：已收集 ' + Math.min(got, ENROLL_SECONDS).toFixed(1) + 's / ' + ENROLL_SECONDS + 's');
+    if (got >= ENROLL_SECONDS) finishAutoEnroll();
   }
 
   function mergeChunks(chunks, total) {
@@ -164,6 +257,7 @@
       return;
     }
     recording = true;
+    resetAuto();
     render();
     setHint('准备录音…');
     var stream = null;
@@ -260,6 +354,7 @@
 
   async function clearProfile() {
     if (recording) return;
+    resetAuto();
     try {
       var resp = await fetch('/api/audio/voiceprint', {
         method: 'DELETE',
@@ -287,6 +382,7 @@
     isEnabled: isEnabled,
     setEnabled: setEnabled,
     verifyPcm: verifyPcm,
+    feedUtterance: feedUtterance,
     transcribe: transcribe,
     refresh: refresh,
     status: function () { return st; },

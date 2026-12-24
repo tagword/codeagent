@@ -54,6 +54,8 @@ async function makeSandbox(opts) {
     fetch: (url, init) => { calls.push({ url, init }); return fetchImpl(url, init); },
     window: {},
     Date, Math, JSON, Promise, String, Number, Object, Array,
+    atob: (x) => Buffer.from(x, 'base64').toString('binary'),
+    btoa: (x) => Buffer.from(x, 'binary').toString('base64'),
     setTimeout, clearTimeout,
   };
   vm.createContext(sandbox);
@@ -152,6 +154,56 @@ async function makeSandbox(opts) {
     r = await vl.transcribe('');
     assert(r.ok === false && r.reason === 'empty', 'transcribe: 空音频 → 拒绝');
   }
+
+  // L4b 声纹校验窗口：rolling verify audio 透传 + collecting 原因
+  {
+    const resp = { ok: true, json: async () => ({ match: false, score: 0.31, threshold: 0.35, reason: 'collecting' }) };
+    const { sandbox, calls } = await makeSandbox({ enrolled: true, fetch: async () => resp });
+    const vl = sandbox.window.__voiceLock;
+    const r = await vl.transcribe('AAAA', 'zh-CN', 'BBBB');
+    assert(r.ok === false && r.reason === 'collecting' && r.score === 0.31, 'transcribe: collecting 透传');
+    const call = calls.filter((c) => c.url === '/api/audio/voiceprint/transcribe').pop();
+    const sent = JSON.parse(call.init.body);
+    assert(sent.verify_audio_base64 === 'BBBB', 'transcribe: 带 verify_audio_base64 窗口');
+  }
+  assert(/vpWindowPush\(int16\)/.test(duplexSrc) && /vpWindowB64\(/.test(duplexSrc), '06e 维护声纹滚动窗口');
+  assert(/transcribeAndSend\(b64, recP, vpB64\)/.test(duplexSrc), '06e 把窗口音频传入识别');
+  assert(/lockRes\.reason === 'collecting'/.test(duplexSrc), '06e 处理 collecting 提示');
+
+  // L5 自动注册：未注册时边说话边攒，满 6 秒自动调 enroll（免按钮）
+  {
+    const pcm3s = new Int16Array(16000 * 3);
+    const b64 = Buffer.from(pcm3s.buffer).toString('base64');
+    const { sandbox, calls, els, store } = await makeSandbox({
+      enrolled: false,
+      fetch: async (url, init) => {
+        if (url === '/api/audio/voiceprint/enroll' && init && init.method === 'POST') {
+          return { ok: true, json: async () => ({ available: true, enrolled: true, provider: 'volc', threshold: 0.5, updated_at: '2026-12-24 21:00:00' }) };
+        }
+        return { ok: true, json: async () => ({ available: true, enrolled: false, threshold: 0.5 }) };
+      }
+    });
+    const vl = sandbox.window.__voiceLock;
+    vl.feedUtterance(b64);
+    await new Promise((r) => setTimeout(r, 0));
+    assert(calls.filter((c) => c.url === '/api/audio/voiceprint/enroll').length === 0, '自动注册：3 秒还不够，不提交');
+    assert(/已收集 3\.0s/.test(els.voiceLockHint.textContent), '自动注册：提示已收集时长');
+    vl.feedUtterance(b64);
+    await new Promise((r) => setTimeout(r, 0));
+    const enr = calls.filter((c) => c.url === '/api/audio/voiceprint/enroll' && c.init.method === 'POST');
+    assert(enr.length === 1, '自动注册：攒够 6 秒自动提交 enroll');
+    const body = JSON.parse(enr[0].init.body);
+    const sent = Buffer.from(body.audio_base64, 'base64').length / 2 / 16000;
+    assert(Math.abs(sent - 6) < 0.05 && body.sample_rate === 16000, '自动注册：提交 6 秒 16k PCM');
+    assert(vl.status().enrolled === true && vl.isEnabled() === true, '自动注册成功后自动开启声纹锁');
+    assert(store.oa_voiceprint_enabled === '1', '自动注册成功后写 localStorage');
+    assert(/自动注册声纹并开启/.test(els.voiceLockHint.textContent), '自动注册成功提示');
+    vl.feedUtterance(b64);
+    await new Promise((r) => setTimeout(r, 0));
+    assert(calls.filter((c) => c.url === '/api/audio/voiceprint/enroll' && c.init.method === 'POST').length === 1, '已注册后不再自动提交');
+  }
+  // L5b 06e 在识别出有效文本后喂给声纹锁
+  assert(/__voiceLock\.feedUtterance\(audioBase64\)/.test(duplexSrc), '06e 识别出文本后调用 feedUtterance');
 
   // L1b 06e 在声纹锁开启时走合并接口
   assert(/__voiceLock\.transcribe\(/.test(duplexSrc), '06e 声纹锁路径调用 window.__voiceLock.transcribe');

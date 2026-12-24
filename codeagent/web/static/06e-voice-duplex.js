@@ -360,6 +360,10 @@ function duplexIsMeaningful(text) {
   var prerollMs = 0;
   var segment = [];
   var segmentMs = 0;
+  // 声纹校验滚动窗口：最近 ≤8 秒的用户语音（短句声纹得分不稳，拼长再比）
+  var VP_WIN_SAMPLES = 16000 * 8;
+  var vpWin = [];
+  var vpWinSamples = 0;
   var lastFrameMs = 0;
 
   var audioEl = null;
@@ -874,6 +878,30 @@ function duplexIsMeaningful(text) {
     return out;
   }
 
+  function vpWindowPush(int16) {
+    if (!int16 || !int16.length) return;
+    vpWin.push(int16);
+    vpWinSamples += int16.length;
+    while (vpWinSamples > VP_WIN_SAMPLES && vpWin.length > 1) {
+      vpWinSamples -= vpWin[0].length;
+      vpWin.shift();
+    }
+  }
+
+  /** 声纹校验音频：窗口内累计音频（无累积时返回当前句） */
+  function vpWindowB64(curLen, curB64) {
+    if (vpWinSamples <= curLen) return curB64;
+    try {
+      var mergedVp = new Int16Array(vpWinSamples);
+      var off = 0;
+      for (var i = 0; i < vpWin.length; i++) {
+        mergedVp.set(vpWin[i], off);
+        off += vpWin[i].length;
+      }
+      return voiceInt16ToBase64(mergedVp);
+    } catch (_) { return curB64; }
+  }
+
   function finishSegment() {
     var merged = concatFrames(segment);
     var hadAudio = merged.length > 0;
@@ -884,8 +912,9 @@ function duplexIsMeaningful(text) {
       return;
     }
     var b64 = '';
+    var int16 = null;
     try {
-      var int16 = (typeof voiceResampleToInt16 === 'function')
+      int16 = (typeof voiceResampleToInt16 === 'function')
         ? voiceResampleToInt16(merged, captureRate, 16000)
         : new Int16Array(0);
       b64 = (typeof voiceInt16ToBase64 === 'function') ? voiceInt16ToBase64(int16) : '';
@@ -895,15 +924,40 @@ function duplexIsMeaningful(text) {
       setStatus('listening', duplexStatusLabel('listening'));
       return;
     }
-    transcribeAndSend(b64);
+    var vpB64 = b64;
+    try {
+      if (int16 && int16.length) vpWindowPush(int16);
+      vpB64 = vpWindowB64(int16 ? int16.length : 0, b64);
+    } catch (_) { vpB64 = b64; }
+    var recP = null;
+    try {
+      if (window.__voiceRecord && typeof window.__voiceRecord.save === 'function') {
+        recP = window.__voiceRecord.save(b64, 16000);
+      }
+    } catch (_) { recP = null; }
+    transcribeAndSend(b64, recP, vpB64);
   }
 
   // ---------- 识别 + 自动发送 ----------
 
   function ignoreByVoiceLock(lockRes) {
-    var why = (lockRes && lockRes.reason === 'too_short')
-      ? '语音太短，无法验证声纹，已忽略'
-      : ((lockRes && lockRes.reason === 'error') ? '声纹校验失败，已忽略' : '不是主人的声音，已忽略');
+    var why;
+    if (lockRes && lockRes.reason === 'too_short') why = '语音太短，无法验证声纹，已忽略';
+    else if (lockRes && lockRes.reason === 'error') why = '声纹校验失败，已忽略';
+    else if (lockRes && lockRes.reason === 'no_voiceprint') why = '声纹未注册，已忽略';
+    else if (lockRes && lockRes.reason === 'collecting') {
+      why = '声纹样本还不够（句子偏短'
+        + (typeof lockRes.score === 'number' ? '，相似度 ' + lockRes.score.toFixed(2) : '')
+        + '），这句没发，请再说一句';
+    }
+    else {
+      why = '不是主人的声音';
+      if (lockRes && typeof lockRes.score === 'number') {
+        why += '（相似度 ' + lockRes.score.toFixed(2)
+          + (typeof lockRes.threshold === 'number' ? ' / 阈值 ' + lockRes.threshold : '') + '）';
+      }
+      why += '，已忽略';
+    }
     if (bargeCand) {
       var prevCand = bargeCand;
       bargeCand = null;
@@ -931,7 +985,7 @@ function duplexIsMeaningful(text) {
     return String(data.text || '').trim();
   }
 
-  async function transcribeAndSend(audioBase64) {
+  async function transcribeAndSend(audioBase64, recP, verifyBase64) {
     var useLock = !!(window.__voiceLock && typeof window.__voiceLock.isEnabled === 'function'
         && window.__voiceLock.isEnabled());
     var fromState = state;
@@ -942,7 +996,7 @@ function duplexIsMeaningful(text) {
       if (useLock && typeof window.__voiceLock.transcribe === 'function') {
         // 声纹锁：一步拿「文本 + 声纹判定」（火山引擎一次调用同时完成 ASR 与声纹比对）
         var lockRes = null;
-        try { lockRes = await window.__voiceLock.transcribe(audioBase64, 'zh-CN'); } catch (_) { lockRes = null; }
+        try { lockRes = await window.__voiceLock.transcribe(audioBase64, 'zh-CN', verifyBase64 || audioBase64); } catch (_) { lockRes = null; }
         if (!active) return;
         if (!lockRes || !lockRes.ok) { ignoreByVoiceLock(lockRes); return; }
         text = String(lockRes.text || '').trim();
@@ -950,7 +1004,7 @@ function duplexIsMeaningful(text) {
         if (useLock) {
           // 旧路径：先本地 verify 再转写
           var vr = null;
-          try { vr = await window.__voiceLock.verifyPcm(audioBase64); } catch (_) { vr = null; }
+          try { vr = await window.__voiceLock.verifyPcm(audioBase64, verifyBase64 || audioBase64); } catch (_) { vr = null; }
           if (!active) return;
           if (!vr || !vr.ok) { ignoreByVoiceLock(vr); return; }
         }
@@ -975,6 +1029,18 @@ function duplexIsMeaningful(text) {
       if (pendingText) armMergeFlush();
       return;
     }
+    // 录音落地：补写这句识别出的文本
+    try {
+      if (recP && typeof recP.then === 'function' && window.__voiceRecord) {
+        recP.then(function (id) { if (id) window.__voiceRecord.attachText(id, text); });
+      }
+    } catch (_) {}
+    // 未注册声纹时：把这句已识别的本人语音喂给声纹锁，攒够 6 秒自动注册
+    try {
+      if (window.__voiceLock && typeof window.__voiceLock.feedUtterance === 'function') {
+        window.__voiceLock.feedUtterance(audioBase64);
+      }
+    } catch (_) {}
     // 拼到本句待发送文本（续说合并）
     pendingText = pendingText ? (pendingText + text) : text;
     setSaid(pendingText);
