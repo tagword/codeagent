@@ -385,6 +385,19 @@ const CFG = sb.DUPLEX_DEFAULT_CFG;
   assert(/pause: pause/.test(STTS) && /resume: resume/.test(STTS), 'StreamTts exposes pause/resume');
 }
 
+// ---------- D7: 开关 CODEAGENT_VOICE_DUPLEX_ENABLED ----------
+{
+  const HTML = fs.readFileSync(path.join(DIR, 'body.html'), 'utf8');
+  const ENVJS = fs.readFileSync(path.join(DIR, '11e-env-config.js'), 'utf8');
+  assert(/id="duplexEnabledChk"/.test(HTML), 'body.html has #duplexEnabledChk toggle');
+  assert(/CODEAGENT_VOICE_DUPLEX_ENABLED/.test(src), 'duplex reads CODEAGENT_VOICE_DUPLEX_ENABLED');
+  assert(/setEnabled: setEnabled/.test(src) && /isEnabled: function/.test(src),
+    'duplex exposes setEnabled/isEnabled');
+  assert(/ca:duplex-enabled-changed/.test(src), 'duplex listens to ca:duplex-enabled-changed');
+  assert(/CODEAGENT_VOICE_DUPLEX_ENABLED/.test(ENVJS), 'env config page reads/writes the flag');
+  assert(/ca:duplex-enabled-changed/.test(ENVJS), 'env config page notifies duplex after save');
+}
+
 if (failed) {
   console.error('\n' + failed + ' test(s) failed');
   process.exit(1);

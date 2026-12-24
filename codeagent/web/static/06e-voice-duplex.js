@@ -304,7 +304,37 @@ function duplexIsMeaningful(text) {
     if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
     return;
   }
-  if (btn) btn.hidden = false;
+
+  // 开关：CODEAGENT_VOICE_DUPLEX_ENABLED（默认 1）。关闭时隐藏 dock 按钮并退出当前会话。
+  var enabled = true;
+  function applyEnabled() {
+    if (btn) btn.hidden = !enabled;
+    if (!enabled && active) stopDuplex('已关闭全双工语音对话');
+  }
+  function loadEnabled() {
+    enabled = true;
+    try {
+      if (typeof fetch === 'function') {
+        fetch('/api/ui/env/chat', { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            if (!j) return;
+            var v = j.CODEAGENT_VOICE_DUPLEX_ENABLED;
+            if (v === undefined || v === null || v === '') return;
+            enabled = String(v) !== '0';
+            applyEnabled();
+          })
+          .catch(function () {});
+      }
+    } catch (_) {}
+  }
+  function setEnabled(on) {
+    enabled = !!on;
+    applyEnabled();
+  }
+  loadEnabled();
+  applyEnabled();
+  window.addEventListener('ca:duplex-enabled-changed', function () { loadEnabled(); });
 
   var CFRAME = 2048;           // ScriptProcessor 帧长（样本数）
   var PREROLL_SPEAKING_FACTOR = 5;  // 播放中保留前摇 = prerollMs * 5（够包住打断的那句开头）
@@ -1219,6 +1249,8 @@ function duplexIsMeaningful(text) {
   window.__voiceDuplex = {
     start: startDuplex,
     stop: stopDuplex,
+    setEnabled: setEnabled,
+    isEnabled: function () { return enabled; },
     getState: function () { return state; },
     __setStatus: function (st, text) { setStatus(st, text); },
     __isBarging: function () { return !!bargeCand; },

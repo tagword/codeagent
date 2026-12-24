@@ -76,6 +76,8 @@ async function loadChatEnvConfig() {
     }
     const inpSumMax = document.getElementById('inpCompactSummarizerMaxTokens');
     if (inpSumMax) inpSumMax.value = _envVal(j, 'CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS', 'SEED_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS', '4096');
+    const chkDuplex = document.getElementById('duplexEnabledChk');
+    if (chkDuplex) chkDuplex.checked = _envVal(j, 'CODEAGENT_VOICE_DUPLEX_ENABLED', '', '1') !== '0';
     toggleCompactSubRows();
     if (inpMinBytes && typeof setTokenContextMax === 'function') {
       var loadedMin = parseInt(inpMinBytes.value, 10) || 0;
@@ -141,6 +143,7 @@ document.addEventListener('change', function(ev) {
         CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_BASEURL: sumBaseUrl,
         CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MODEL: sumModel,
         CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS: String(parseInt(inpSumMax && inpSumMax.value, 10) || 4096),
+        CODEAGENT_VOICE_DUPLEX_ENABLED: (document.getElementById('duplexEnabledChk') || {}).checked === false ? '0' : '1',
       };
       var r = await fetch('/api/ui/env/chat', {
         method: 'POST',
@@ -151,6 +154,7 @@ document.addEventListener('change', function(ev) {
       if (!r.ok) throw new Error(j.detail || r.statusText);
       status.textContent = j.hint || '已保存';
       status.classList.remove('is-err');
+      try { window.dispatchEvent(new CustomEvent('ca:duplex-enabled-changed')); } catch (_) {}
       // 同步指示器分母为 compact 触发阈值
       var minTok = parseInt(inpMinB && inpMinB.value, 10) || 0;
       if (minTok > 0 && typeof setTokenContextMax === 'function') setTokenContextMax(minTok);

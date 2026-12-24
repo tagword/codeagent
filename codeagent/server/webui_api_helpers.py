@@ -67,6 +67,7 @@ def _env_chat_specs() -> list[tuple[tuple[str, ...], str]]:
         ((ca_env.CHAT_MAX_TOKENS,), "8192"),
         ((ca_env.LLM_PROJECTION_AUDIT,), "0"),
         ((ca_env.LLM_PROJECTION_AUDIT_MAX_DAYS,), "30"),
+        ((ca_env.VOICE_DUPLEX_ENABLED,), "1"),
     ]
 
 
