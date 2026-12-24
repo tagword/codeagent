@@ -1,5 +1,13 @@
 # Changelog
 
+### 改进
+
+- **团队运行面板展示 token 用量**
+  - `codeagent/web/static/25-teams-panel.js`：步骤头显示 `21.2k tok`（悬停看 输入/输出/模型），
+    运行状态行显示整次运行合计；Markdown 导出每步带 `· N tokens`
+  - `codeagent/web/static/25-teams-panel.css`：`.team-step__usage` / `.team-run-usage`
+  - 测试：`tests/test_team_panel_usage.js`（静态契约 + `_fmtTokens` / `_runUsageTotal` / `_stepUsageHtml` 行为）
+
 ### 修复
 
 - **团队 agent-loop 成员步骤不再丢 usage（成本统计为空）**
