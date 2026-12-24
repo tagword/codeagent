@@ -2,6 +2,14 @@
 
 ### 新增
 
+- **配置页补齐声纹锁参数：声纹引擎（火山 / 本地 / 自动）+ 判定阈值**
+  - 之前这两项只能手改 env 文件（`CODEAGENT_VOICEPRINT_PROVIDER` / `CODEAGENT_VOICEPRINT_THRESHOLD`），配置页看不到也改不了
+  - `codeagent/core/env.py` 新增两个 key；`_env_chat_specs()` 加入两项（`GET/POST /api/ui/env/chat` 可读写，保存即生效）
+  - 配置页「聊天与会话」表单新增「语音声纹锁」两行：引擎下拉（自动 / 火山 / 本地 CAM++）+ 阈值输入（0-1，留空用引擎默认 0.5 / 0.42），
+    右侧提示当前生效引擎 / 是否已注册 / 阈值（读 `/api/audio/voiceprint`）
+  - `11e-env-config.js` 回填、校验（阈值超范围报错）、保存后刷新提示
+  - 测试：`tests/test_env_chat.py` 增 specs 覆盖；新增 `tests/test_voiceprint_config_ui.py`（4 项静态契约）；全量 985 passed / 1 skipped
+
 - **声纹锁升级：火山引擎声纹引擎 + 一次调用完成「识别 + 声纹比对」**
   - 背景：火山声纹比对比内嵌在大模型流式 ASR（`bigmodel_async`）里，返回
     `utterances[].attributes.voiceprint_matches[].similarity`；注册走管理 API `UpdateVoiceprint`

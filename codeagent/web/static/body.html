@@ -495,6 +495,24 @@
                 <span class="form-hint">压缩摘要的输出长度限制</span>
               </div>
             </div>
+            <!-- 声纹锁（全双工只听主人声音） -->
+            <p style="font-size:12px;color:var(--text-muted);margin:var(--sp-2) 0;">
+              语音声纹锁（录制声纹 / 开关在输入框上方的「朗读」面板里）
+            </p>
+            <div class="form-row sub-row">
+              <label class="form-label" for="selVoiceprintProvider">声纹引擎</label>
+              <select id="selVoiceprintProvider" class="md-select" style="max-width:190px;">
+                <option value="auto">自动（火山优先，回退本地）</option>
+                <option value="volc">火山引擎声纹（在线）</option>
+                <option value="campplus">本地 CAM++（离线）</option>
+              </select>
+              <span class="form-hint" id="voiceprintEngineHint"></span>
+            </div>
+            <div class="form-row sub-row">
+              <label class="form-label" for="inpVoiceprintThreshold">判定阈值</label>
+              <input type="number" id="inpVoiceprintThreshold" class="form-input-sm" min="0" max="1" step="0.01" placeholder="默认 0.5 / 0.42"/>
+              <span class="form-hint">0-1，越大越严格；留空用引擎默认（火山 0.5，本地 0.42）</span>
+            </div>
           </div>
           <div class="row-actions" style="margin-top:var(--sp-4);">
             <button type="button" class="btn btn--primary btn--sm" id="btnChatEnvSave">保存</button>

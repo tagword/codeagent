@@ -29,6 +29,13 @@ def test_specs_cover_chat_defaults():
     assert by_key[ca_env.CONTEXT_COMPACT_MID_LOOP] == "1"
 
 
+def test_specs_cover_voiceprint_keys():
+    """配置页「语音声纹锁」两项（引擎 / 阈值）必须能被 GET+POST /api/ui/env/chat 读写。"""
+    by_key = {k: d for keys, d in _env_chat_specs() for k in keys}
+    assert by_key[ca_env.VOICEPRINT_PROVIDER] == "auto"
+    assert by_key[ca_env.VOICEPRINT_THRESHOLD] == ""
+
+
 def test_specs_defaults_are_strings():
     for keys, default in _env_chat_specs():
         assert isinstance(default, str)

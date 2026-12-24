@@ -78,6 +78,11 @@ async function loadChatEnvConfig() {
     if (inpSumMax) inpSumMax.value = _envVal(j, 'CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS', 'SEED_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS', '4096');
     const chkDuplex = document.getElementById('duplexEnabledChk');
     if (chkDuplex) chkDuplex.checked = _envVal(j, 'CODEAGENT_VOICE_DUPLEX_ENABLED', '', '1') !== '0';
+    const selVp = document.getElementById('selVoiceprintProvider');
+    if (selVp) selVp.value = _envVal(j, 'CODEAGENT_VOICEPRINT_PROVIDER', '', 'auto') || 'auto';
+    const inpVpTh = document.getElementById('inpVoiceprintThreshold');
+    if (inpVpTh) inpVpTh.value = _envVal(j, 'CODEAGENT_VOICEPRINT_THRESHOLD', '', '');
+    loadVoiceprintEngineHint();
     toggleCompactSubRows();
     if (inpMinBytes && typeof setTokenContextMax === 'function') {
       var loadedMin = parseInt(inpMinBytes.value, 10) || 0;
@@ -86,6 +91,30 @@ async function loadChatEnvConfig() {
     status.textContent = '';
     status.classList.remove('is-err');
   } catch (e) { status.classList.add('is-err'); status.textContent = '加载失败：' + String(e); }
+}
+
+/** 声纹引擎现状提示：当前引擎 / 是否已注册 / 生效阈值（来自 /api/audio/voiceprint） */
+async function loadVoiceprintEngineHint() {
+  const el = document.getElementById('voiceprintEngineHint');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/audio/voiceprint');
+    if (!r.ok) { el.textContent = ''; return; }
+    const s = await r.json();
+    const names = { volc: '火山声纹', campplus: '本地 CAM++' };
+    const prov = s.provider ? (names[s.provider] || s.provider) : '不可用';
+    el.textContent = '当前：' + prov + (s.enrolled ? ' · 已注册' : ' · 未注册') +
+      (s.threshold ? ' · 阈值 ' + s.threshold : '');
+  } catch (_) { el.textContent = ''; }
+}
+
+/** 阈值输入校验：空=用默认；否则必须是 0-1 的数 */
+function _parseVoiceprintThreshold(raw) {
+  const t = String(raw == null ? '' : raw).trim();
+  if (!t) return '';
+  const v = Number(t);
+  if (!isFinite(v) || v < 0 || v > 1) throw new Error('判定阈值必须在 0-1 之间');
+  return String(v);
 }
 
 function rowAutoContinueToggle() {
@@ -144,6 +173,8 @@ document.addEventListener('change', function(ev) {
         CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MODEL: sumModel,
         CODEAGENT_CONTEXT_COMPACT_SUMMARIZER_MAX_TOKENS: String(parseInt(inpSumMax && inpSumMax.value, 10) || 4096),
         CODEAGENT_VOICE_DUPLEX_ENABLED: (document.getElementById('duplexEnabledChk') || {}).checked === false ? '0' : '1',
+        CODEAGENT_VOICEPRINT_PROVIDER: ((document.getElementById('selVoiceprintProvider') || {}).value) || 'auto',
+        CODEAGENT_VOICEPRINT_THRESHOLD: _parseVoiceprintThreshold((document.getElementById('inpVoiceprintThreshold') || {}).value),
       };
       var r = await fetch('/api/ui/env/chat', {
         method: 'POST',
@@ -155,6 +186,7 @@ document.addEventListener('change', function(ev) {
       status.textContent = j.hint || '已保存';
       status.classList.remove('is-err');
       try { window.dispatchEvent(new CustomEvent('ca:duplex-enabled-changed')); } catch (_) {}
+      loadVoiceprintEngineHint();
       // 同步指示器分母为 compact 触发阈值
       var minTok = parseInt(inpMinB && inpMinB.value, 10) || 0;
       if (minTok > 0 && typeof setTokenContextMax === 'function') setTokenContextMax(minTok);

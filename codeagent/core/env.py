@@ -51,6 +51,10 @@ LLM_PROJECTION_AUDIT_MAX_DAYS = "CODEAGENT_LLM_PROJECTION_AUDIT_MAX_DAYS"
 # 全双工语音对话（免手连续语音，06e-voice-duplex.js）
 VOICE_DUPLEX_ENABLED = "CODEAGENT_VOICE_DUPLEX_ENABLED"
 
+# 声纹锁（全双工只听主人声音；voiceprint_service.py 读取）
+VOICEPRINT_PROVIDER = "CODEAGENT_VOICEPRINT_PROVIDER"
+VOICEPRINT_THRESHOLD = "CODEAGENT_VOICEPRINT_THRESHOLD"
+
 
 def pick_default(default: str, key: str) -> str:
     if key in os.environ:
