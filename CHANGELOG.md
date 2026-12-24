@@ -2,6 +2,13 @@
 
 ### 改进
 
+- **朗读（TTS）新增火山引擎「豆包语音合成 2.0」提供方（与 MiniMax 并存，按音色/模型自动路由）**
+  - 新增 `codeagent/core/volc_tts.py`：V3 单向流式 HTTP `POST /api/v3/tts/unidirectional`，`X-Api-Key` 复用 `VOLC_ASR_API_KEY`
+    （或 `VOLC_TTS_API_KEY`）、`X-Api-Resource-Id: seed-tts-2.0`；解析 chunked JSON 块（`code 0 / 20000000` 为成功）拼 base64 音频 → mp3
+  - `POST /api/tts`：`voice_id` 以 `_bigtts` 结尾 或 `model` 以 `seed-` 开头 → 火山；MiniMax 未配置且火山已配置 → 火山；其余仍走 MiniMax
+  - `GET /api/ui/tts/options` 新增 `providers[]`（MiniMax + 火山，音色/模型分组）与 `volc_configured`；前端朗读面板按提供方分组渲染
+  - 测试：`tests/test_volc_tts.py` 15 项（块解析/解码/错误码/路由/成功合成）
+
 - **全双工语音：打断改为「先识别、再判定」——没内容的噪声不打断，无意义的语气词忽略后继续播**
   - 声学命中只当**候选打断**：`speaking` 暂停播报（`StreamTts.pause()/resume()` + `audioEl` / `speechSynthesis` 兜底），
     继续录这一段；`thinking` 不立即取消本轮。识别结果回来再决定

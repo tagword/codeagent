@@ -32,25 +32,29 @@ function populateTtsSelects(data) {
   var hint = document.getElementById('ttsVoiceHint');
   if (!voiceSel || !modelSel) return;
 
-  var configured = !!(data && data.configured);
-  var voices = (data && data.voices) || [];
-  var models = (data && data.models) || [];
-  var curVoice = getSelectedTtsVoice() || (data && data.default_voice_id) || '';
-  var curModel = getSelectedTtsModel() || (data && data.default_model) || '';
+  // providers：MiniMax + 火山引擎（豆包语音 2.0）；旧接口无 providers 时按 MiniMax 兜底
+  var providers = (data && Array.isArray(data.providers) && data.providers.length)
+    ? data.providers
+    : [{ id: 'minimax', name: 'MiniMax', configured: !!(data && data.configured),
+         voices: (data && data.voices) || [], models: (data && data.models) || [],
+         default_voice_id: data && data.default_voice_id, default_model: data && data.default_model }];
+  var anyConfigured = providers.some(function(p) { return p.configured; });
 
+  var curVoice = getSelectedTtsVoice();
+  var curModel = getSelectedTtsModel();
   voiceSel.innerHTML = '';
   modelSel.innerHTML = '';
 
-  if (!configured) {
+  if (!anyConfigured) {
     voiceSel.disabled = true;
     modelSel.disabled = true;
     var o1 = document.createElement('option');
     o1.value = '';
-    o1.textContent = '需 MiniMax API Key（LLM 预设或 MCP）';
+    o1.textContent = '未配置 TTS（MiniMax API Key 或 火山 VOLC_ASR_API_KEY）';
     voiceSel.appendChild(o1);
     var o2 = document.createElement('option');
     o2.value = '';
-    o2.textContent = '需 MiniMax API Key（LLM 预设或 MCP）';
+    o2.textContent = '未配置 TTS（MiniMax API Key 或 火山 VOLC_ASR_API_KEY）';
     modelSel.appendChild(o2);
     if (hint) hint.style.display = '';
     return;
@@ -60,23 +64,27 @@ function populateTtsSelects(data) {
   modelSel.disabled = false;
   if (hint) hint.style.display = '';
 
-  var groups = {};
-  voices.forEach(function(v) {
-    var lang = v.lang || '其他';
-    if (!groups[lang]) groups[lang] = [];
-    groups[lang].push(v);
-  });
-  Object.keys(groups).sort().forEach(function(lang) {
-    var og = document.createElement('optgroup');
-    og.label = lang;
-    groups[lang].forEach(function(v) {
-      var o = document.createElement('option');
-      o.value = v.id;
-      o.textContent = v.name + ' · ' + v.id;
-      if (v.id === curVoice) o.selected = true;
-      og.appendChild(o);
+  // 音色：按 provider 分组，组内再按语种
+  providers.forEach(function(p) {
+    if (!p.configured) return;
+    var langs = {};
+    (p.voices || []).forEach(function(v) {
+      var lang = v.lang || '其他';
+      if (!langs[lang]) langs[lang] = [];
+      langs[lang].push(v);
     });
-    voiceSel.appendChild(og);
+    Object.keys(langs).sort().forEach(function(lang) {
+      var og = document.createElement('optgroup');
+      og.label = (p.name || p.id) + ' · ' + lang;
+      langs[lang].forEach(function(v) {
+        var o = document.createElement('option');
+        o.value = v.id;
+        o.textContent = v.name + ' · ' + v.id;
+        if (v.id === curVoice) o.selected = true;
+        og.appendChild(o);
+      });
+      voiceSel.appendChild(og);
+    });
   });
   if (curVoice && !Array.from(voiceSel.options).some(function(o) { return o.value === curVoice; })) {
     var extra = document.createElement('option');
@@ -85,21 +93,34 @@ function populateTtsSelects(data) {
     extra.selected = true;
     voiceSel.insertBefore(extra, voiceSel.firstChild);
   }
-  if (!voiceSel.value && data.default_voice_id) {
-    voiceSel.value = data.default_voice_id;
-    setSelectedTtsVoice(voiceSel.value);
+  if (!voiceSel.value) {
+    var firstProv = providers.filter(function(p) { return p.configured; })[0];
+    if (firstProv && firstProv.default_voice_id) {
+      voiceSel.value = firstProv.default_voice_id;
+      setSelectedTtsVoice(voiceSel.value);
+    }
   }
 
-  models.forEach(function(m) {
-    var o = document.createElement('option');
-    o.value = m.id;
-    o.textContent = m.name || m.id;
-    if (m.id === curModel) o.selected = true;
-    modelSel.appendChild(o);
+  // 模型：按 provider 分组
+  providers.forEach(function(p) {
+    if (!p.configured) return;
+    var og = document.createElement('optgroup');
+    og.label = p.name || p.id;
+    (p.models || []).forEach(function(m) {
+      var o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.name || m.id;
+      if (m.id === curModel) o.selected = true;
+      og.appendChild(o);
+    });
+    modelSel.appendChild(og);
   });
-  if (!modelSel.value && data.default_model) {
-    modelSel.value = data.default_model;
-    setSelectedTtsModel(modelSel.value);
+  if (!modelSel.value) {
+    var firstProv2 = providers.filter(function(p) { return p.configured; })[0];
+    if (firstProv2 && firstProv2.default_model) {
+      modelSel.value = firstProv2.default_model;
+      setSelectedTtsModel(modelSel.value);
+    }
   }
 }
 

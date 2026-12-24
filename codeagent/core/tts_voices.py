@@ -91,8 +91,25 @@ def normalize_tts_model(model: str | None) -> str:
     return env_default if env_default in allowed else DEFAULT_TTS_MODEL
 
 
-def tts_options_payload(*, configured: bool) -> dict[str, Any]:
+# 火山引擎「豆包语音合成 2.0」：音色 ID 以 _uranus_bigtts 结尾，模型固定 seed-tts-2.0
+VOLC_TTS_MODEL_ID = "seed-tts-2.0"
+VOLC_TTS_DOCS_URL = "https://volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh"
+
+
+def _volc_voices() -> list[dict[str, str]]:
+    from codeagent.core.volc_tts import VOLC_TTS_VOICES
+
+    return list(VOLC_TTS_VOICES)
+
+
+def tts_options_payload(*, configured: bool, volc_configured: bool = False) -> dict[str, Any]:
+    """前端朗读面板的选项。
+
+    voices/models 保持 MiniMax 的旧字段（兼容既有前端与测试）；
+    新增 providers 数组，前端按 provider 分组渲染（火山音色 id 带 _uranus_bigtts 后缀）。
+    """
     models = _speech_models_from_catalog()
+    volc_models = [{"id": VOLC_TTS_MODEL_ID, "name": "豆包语音合成 2.0"}]
     return {
         "configured": configured,
         "default_voice_id": default_tts_voice_id(),
@@ -100,4 +117,27 @@ def tts_options_payload(*, configured: bool) -> dict[str, Any]:
         "voices": TTS_SYSTEM_VOICES,
         "models": models,
         "docs_url": "https://platform.minimaxi.com/docs/faq/system-voice-id",
+        "volc_configured": volc_configured,
+        "providers": [
+            {
+                "id": "minimax",
+                "name": "MiniMax",
+                "configured": configured,
+                "default_voice_id": default_tts_voice_id(),
+                "default_model": default_tts_model(),
+                "voices": TTS_SYSTEM_VOICES,
+                "models": models,
+                "docs_url": "https://platform.minimaxi.com/docs/faq/system-voice-id",
+            },
+            {
+                "id": "volc",
+                "name": "火山引擎 · 豆包语音",
+                "configured": volc_configured,
+                "default_voice_id": "zh_female_vv_uranus_bigtts",
+                "default_model": VOLC_TTS_MODEL_ID,
+                "voices": _volc_voices(),
+                "models": volc_models,
+                "docs_url": VOLC_TTS_DOCS_URL,
+            },
+        ],
     }

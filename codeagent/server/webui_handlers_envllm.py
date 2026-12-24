@@ -131,8 +131,14 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
     async def api_tts_options(_: Request) -> JSONResponse:
         from codeagent.core.speech_synth import minimax_tts_configured
         from codeagent.core.tts_voices import tts_options_payload
+        from codeagent.core.volc_tts import volc_tts_configured
 
-        return JSONResponse(tts_options_payload(configured=minimax_tts_configured(project_root)))
+        return JSONResponse(
+            tts_options_payload(
+                configured=minimax_tts_configured(project_root),
+                volc_configured=volc_tts_configured(),
+            )
+        )
 
     async def api_llm_presets_get(_: Request) -> JSONResponse:
         from seed_model_providers import enrich_presets_for_ui, list_provider_catalog
