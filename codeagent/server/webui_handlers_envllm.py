@@ -128,6 +128,83 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
                     os.environ.pop(sk, None)
         return JSONResponse({"ok": True, "hint": "已写入 config/env；内核项已同步 SEED_*。"})
 
+    async def api_projection_audit_get(_: Request) -> JSONResponse:
+        """GET /api/ui/projection-audit — 快照占用统计 + 当前保留策略。"""
+        from codeagent.core.projection_audit_stats import audit_storage_stats
+        from seed.core.projection_audit import (
+            projection_audit_enabled,
+            projection_audit_keep,
+            projection_audit_max_days,
+        )
+
+        return JSONResponse({
+            "enabled": projection_audit_enabled(),
+            "keep": projection_audit_keep(),
+            "max_days": projection_audit_max_days(),
+            "stats": audit_storage_stats(),
+        })
+
+    async def api_projection_audit_post(request: Request) -> JSONResponse:
+        """POST /api/ui/projection-audit — 保存保留策略（写入 config/env 并即时生效）。"""
+        from codeagent.core import env as ca_env
+        from codeagent.server.webui_api_app import _write_env_file_merge
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"detail": "invalid json"}, status_code=400)
+        updates: dict[str, str] = {}
+        if "keep" in body:
+            try:
+                keep = int(body["keep"])
+            except (TypeError, ValueError):
+                return JSONResponse({"detail": "keep must be integer"}, status_code=400)
+            if keep < 0:
+                return JSONResponse({"detail": "keep must be >= 0"}, status_code=400)
+            updates[ca_env.LLM_PROJECTION_AUDIT_KEEP] = str(keep)
+        if "max_days" in body:
+            try:
+                days = int(body["max_days"])
+            except (TypeError, ValueError):
+                return JSONResponse({"detail": "max_days must be integer"}, status_code=400)
+            if days < 0:
+                return JSONResponse({"detail": "max_days must be >= 0"}, status_code=400)
+            updates[ca_env.LLM_PROJECTION_AUDIT_MAX_DAYS] = str(days)
+        if not updates:
+            return JSONResponse({"detail": "no known keys"}, status_code=400)
+
+        env_path = project_root / "config" / ENV_FILENAME
+        # 只改 canonical CODEAGENT_* 键；内核读的是 SEED_*，同步写到 env 文件
+        _write_env_file_merge(env_path, updates)
+        seed_updates = {
+            "SEED_" + k[len("CODEAGENT_"):]: v for k, v in updates.items()
+        }
+        _write_env_file_merge(env_path, seed_updates)
+        for k, v in updates.items():
+            os.environ[k] = v
+        for k, v in seed_updates.items():
+            os.environ[k] = v
+        return JSONResponse({"ok": True, "hint": "已保存；下次写入快照时按新策略清理。"})
+
+    async def api_projection_audit_prune(request: Request) -> JSONResponse:
+        """POST /api/ui/projection-audit/prune — 立即按当前策略清理旧快照。"""
+        from seed.core.projection_audit import prune_projection_audit_all
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        dry_run = bool(body.get("dry_run")) if isinstance(body, dict) else False
+        keep = body.get("keep") if isinstance(body, dict) else None
+        max_days = body.get("max_days") if isinstance(body, dict) else None
+        try:
+            keep = int(keep) if keep is not None else None
+            max_days = int(max_days) if max_days is not None else None
+        except (TypeError, ValueError):
+            return JSONResponse({"detail": "keep/max_days must be integer"}, status_code=400)
+        stats = prune_projection_audit_all(keep=keep, max_days=max_days, dry_run=dry_run)
+        return JSONResponse({"ok": True, "dry_run": dry_run, **stats})
+
     async def api_tts_options(_: Request) -> JSONResponse:
         from codeagent.core.speech_synth import minimax_tts_configured
         from codeagent.core.tts_voices import tts_options_payload
@@ -249,6 +326,9 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
         Route("/env/mcp", api_env_mcp_get, methods=["GET"]),
         Route("/env/mcp", api_env_mcp_post, methods=["POST"]),
         Route("/tts/options", api_tts_options, methods=["GET"]),
+        Route("/projection-audit", api_projection_audit_get, methods=["GET"]),
+        Route("/projection-audit", api_projection_audit_post, methods=["POST"]),
+        Route("/projection-audit/prune", api_projection_audit_prune, methods=["POST"]),
         Route("/llm/presets", api_llm_presets_get, methods=["GET"]),
         Route("/llm/presets", api_llm_presets_post, methods=["POST"]),
         Route("/llm/providers", api_llm_providers_get, methods=["GET"]),

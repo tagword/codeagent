@@ -489,6 +489,34 @@
           <div id="chatEnvStatus" class="status-line"></div>
         </fieldset>
 
+        <fieldset class="section" id="fieldsetProjectionAudit">
+          <div class="section__header">
+            <h3 class="section__title">对话快照（LLM 投影审计）</h3>
+          </div>
+          <p class="section__desc" style="margin-bottom:var(--sp-4);">
+            每轮把发给模型的完整消息存一份快照，用于排查「模型答得不对」时回看当时的上下文。
+            快照很占磁盘，这里可以设定保留策略。
+          </p>
+          <div class="chat-env-form">
+            <div class="form-row">
+              <label class="form-label" for="inpAuditKeep">每会话保留最近</label>
+              <input type="number" id="inpAuditKeep" class="form-input-sm" min="0" max="10000" value="60"/>
+              <span class="form-hint">份快照（0 = 不限）</span>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="inpAuditMaxDays">最长保留</label>
+              <input type="number" id="inpAuditMaxDays" class="form-input-sm" min="0" max="3650" value="30"/>
+              <span class="form-hint">天（0 = 不限）</span>
+            </div>
+          </div>
+          <div id="auditStatsLine" class="status-line"></div>
+          <div class="row-actions" style="margin-top:var(--sp-4);display:flex;gap:var(--sp-2);">
+            <button type="button" class="btn btn--primary btn--sm" id="btnAuditSave">保存策略</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btnAuditPrune">立即清理</button>
+          </div>
+          <div id="auditStatus" class="status-line"></div>
+        </fieldset>
+
         <fieldset class="section" id="fieldsetLlmPresets">
           <div class="section__header">
             <h3 class="section__title">多模型预设</h3>
