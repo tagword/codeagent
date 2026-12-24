@@ -2,6 +2,13 @@
 
 ### 改进
 
+- **团队运行成本可观测：run 级 usage 聚合**
+  - `codeagent/server/team_engine.py`：新增 `_run_usage_total()`，在 run 结束（done/failed）、
+    手动停止（cancel）、watchdog 判超时（sweep_stale_runs）时写入 `run.usage = {prompt_tokens, completion_tokens, total_tokens}`
+  - `create_run` 初始化 `usage` 零值，API/UI 无需再逐 step 求和
+  - `codeagent/web/static/25-teams-panel.js`：`_runUsageTotal` 优先读 `run.usage`，老数据回退逐 step 求和
+  - 测试：`tests/test_team_engine.py` +4（聚合/容错/真实执行写入/取消写入）、`tests/test_team_panel_usage.js` +2 断言
+
 - **拆分 `webui_api_app.py`（377 → 78 行）—— 纯 helper 抽到 `webui_api_helpers.py`**
   - 18 个无 app 依赖的纯函数（`_parse_env_file` / `_safe_under` / `_resolve_project_id` /
     `_session_history_json_for_session` / `_llm_probe_response` 等）搬进 `codeagent/server/webui_api_helpers.py`
