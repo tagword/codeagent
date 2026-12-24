@@ -33,6 +33,14 @@
 
 ### 修复
 
+- **自动续跑分段耗尽静默停止 + 设置页轮次上限不生效**
+  - `codeagent/server/chat_turn.py`：轮次预算回退链补上产品别名 `CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT`
+    （原只认 `SEED_MAX_TOOL_ROUNDS`，与设置页写入的 key 不同名，seed_bridge 同后缀桥接不到 → 填 16 仍跑 24）
+  - 段数上限用完且最后一段仍停在 `max_tool_rounds` 时置 `auto_continue_exhausted=True` 并打 warning；
+    返回值、`run_finished` WS 事件（`04-ws-connect.js`）均透出该字段，前端 toast 提示「任务可能未完成」
+  - `01-theme.css` 新增 `--warning` 变量（亮/暗两套）
+  - 测试：`tests/test_auto_continue_wiring.py` +4（17 passed）
+
 - **团队 agent-loop 成员步骤不再丢 usage（成本统计为空）**
   - 根因：`LLMWorker.run` 调 `run_llm_tool_loop` 时没有 `begin_usage_accumulation()`，每轮 `record_round_usage` 无处可记
     → `meta` 无 `usage_summary` → `LLMWorkerHandle` / `run_member_step_meta` 的 usage 恒为 `{}`

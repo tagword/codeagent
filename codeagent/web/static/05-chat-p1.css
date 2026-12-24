@@ -143,6 +143,7 @@
 }
 .system-msg.system-err { color: var(--danger); font-weight: 500; }
 .system-msg.system-info { opacity: 0.95; }
+.system-msg.system-warn { color: var(--warning); font-weight: 500; }
 .system-msg.system-tools {
   text-align: left;
   max-width: 820px;

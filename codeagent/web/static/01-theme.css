@@ -42,6 +42,7 @@
   --accent-ring: rgba(79, 70, 229, 0.22);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.10);
+  --warning: #b45309;
   --success: #16a34a;
   --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
   --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
@@ -80,6 +81,7 @@
     --accent-ring: rgba(129, 140, 248, 0.35);
     --danger: #f87171;
     --danger-soft: rgba(248, 113, 113, 0.14);
+    --warning: #fbbf24;
     --shadow-xs: 0 1px 2px rgba(0,0,0,0.35);
     --shadow-sm: 0 1px 3px rgba(0,0,0,0.4);
     --shadow-md: 0 8px 20px -6px rgba(0,0,0,0.5);

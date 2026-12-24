@@ -88,6 +88,7 @@ async def run_chat_turn(
     LLMError 会回滚追加的 user 消息后重新抛出，由调用方决定错误响应。
     """
     from codeagent.core.attachments import content_text_for_skills
+    from codeagent.core.env import CHAT_MAX_TOOL_ROUNDS_DEFAULT
     from codeagent.core.image_understanding import MCP_VISION_SENTINEL
     from codeagent.core.vision_models import resolve_main_llm
     from codeagent.runtime.prompt_enrichment import (
@@ -133,6 +134,7 @@ async def run_chat_turn(
     message = str(user_msg.get("content") or "").strip()
     _run_started = False
     _run_was_cancelled = False
+    _loop_meta: dict[str, Any] = {}
     _run_mkey = _memkey(agent_id, session_id, project_id)
     _cancel_token = None
     emitter_token = None
@@ -208,13 +210,21 @@ async def run_chat_turn(
             if isinstance(extra_metadata, dict):
                 chat_sess.metadata.update(extra_metadata)
 
+        # 轮次预算优先级：显式参数 > SEED_MAX_TOOL_ROUNDS > CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT > 24
+        # 注意：产品侧设置页写的是 CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT，而内核 MAX_TOOL_ROUNDS
+        # 只认 SEED_MAX_TOOL_ROUNDS；两者不同名，seed_bridge 的同后缀复制桥接不到 —— 曾导致
+        # 设置页填 16 实际仍跑 24 轮（用户体感：明明设了 16，还是跑满 24 轮才停）。
         if max_tool_rounds is not None:
             try:
                 max_rounds = max(1, int(max_tool_rounds))
             except (TypeError, ValueError):
                 max_rounds = pick_int(24, *MAX_TOOL_ROUNDS)
         else:
-            max_rounds = pick_int(24, *MAX_TOOL_ROUNDS)
+            max_rounds = pick_int(
+                24,
+                *MAX_TOOL_ROUNDS,
+                CHAT_MAX_TOOL_ROUNDS_DEFAULT,
+            )
 
         llm = resolve_main_llm(llm_id or None)
         chat_enable_thinking = None if enable_thinking is None else bool(enable_thinking)
@@ -667,6 +677,14 @@ async def run_chat_turn(
                 tool_trace = _all_trace
                 _loop_meta = _final_meta
                 _last_meta = _seg_last_meta or {}
+                # 段数用尽（_max_seg 上限）时如果最后一段仍是 max_tool_rounds，
+                # 说明任务没跑完就被截断 —— 不能让它看起来像"正常停止"。
+                if (_seg_meta or {}).get("stopped_reason") == "max_tool_rounds" and _segment >= _max_seg:
+                    _loop_meta["auto_continue_exhausted"] = True
+                    logger.warning(
+                        "auto-continue exhausted after %d segments (max_tool_rounds=%d) — task may be incomplete",
+                        _segment, max_rounds,
+                    )
                 if _peak_across_segments > 0:
                     _loop_meta["peak_prompt_tokens"] = max(
                         int(_loop_meta.get("peak_prompt_tokens") or 0),
@@ -923,6 +941,7 @@ async def run_chat_turn(
                 "cancelled": bool(_run_was_cancelled),
                 "stopped_reason": _loop_meta.get("stopped_reason") or "",
                 "rounds": int(_loop_meta.get("rounds") or 0),
+                "auto_continue_exhausted": bool(_loop_meta.get("auto_continue_exhausted")),
             }
         except LLMError:
             with contextlib.suppress(Exception):
@@ -963,6 +982,8 @@ async def run_chat_turn(
                     broadcast_fn(agent_id, session_id, {
                         "type": "run_finished",
                         "cancelled": bool(_run_was_cancelled),
+                        "stopped_reason": _loop_meta.get("stopped_reason") or "",
+                        "auto_continue_exhausted": bool(_loop_meta.get("auto_continue_exhausted")),
                     }, project_id), main_loop
                 )
                 if _run_was_cancelled:

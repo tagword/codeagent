@@ -212,3 +212,60 @@ def test_behaviour_stops_immediately_on_cancel():
     """用户取消必须立即停止，不能续跑。"""
     executed = _simulate("cancelled", has_pending=True)
     assert executed == 1, "cancelled 后仍在续跑"
+
+
+# ────────────────────────── 段数耗尽可观测性 ──────────────────────────
+
+
+def test_exhausted_flag_exposed_when_segment_limit_reached():
+    """段数上限用完时仍停在 max_tool_rounds → 必须暴露 auto_continue_exhausted。
+
+    否则前端/日志只看到 stopped_reason=max_tool_rounds，与「正常停止」无法区分
+    （用户体感：做着做着就断了，没有任何反馈）。
+    """
+    src = _source()
+    assert "auto_continue_exhausted" in src, "段数耗尽标记丢失"
+    assert '"_loop_meta: dict[str, Any] = {}"' in src or "_loop_meta: dict[str, Any] = {}" in src, (
+        "run_chat_turn 开头未初始化 _loop_meta —— finally 里的 run_finished 会 NameError"
+    )
+    # 返回值与 WS 事件都要带上
+    assert '"auto_continue_exhausted": bool(_loop_meta.get("auto_continue_exhausted"))' in src
+    assert '"stopped_reason": _loop_meta.get("stopped_reason") or ""' in src
+
+
+def test_exhausted_flag_logged_as_warning():
+    """耗尽必须打 warning 日志（可观测，不能静默）。"""
+    src = _source()
+    assert "auto-continue exhausted after" in src
+
+
+def test_max_tool_rounds_fallback_chain_uses_product_env():
+    """轮次预算必须能读到产品侧设置 CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT。
+
+    历史 bug：chat_turn 只 pick_int(24, *MAX_TOOL_ROUNDS)（= SEED_MAX_TOOL_ROUNDS），
+    而设置页写的是 CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT —— 不同名，seed_bridge 的同后缀
+    复制桥接不到 → 设置页填 16 实际仍跑 24 轮。
+    """
+    src = _source()
+    assert "CHAT_MAX_TOOL_ROUNDS_DEFAULT" in src, (
+        "轮次预算回退链缺少 CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT —— 设置页的轮次设置不生效"
+    )
+    assert "*MAX_TOOL_ROUNDS,\n                CHAT_MAX_TOOL_ROUNDS_DEFAULT," in src or \
+        "CHAT_MAX_TOOL_ROUNDS_DEFAULT," in src
+
+
+def test_max_tool_rounds_fallback_chain_behaviour(monkeypatch):
+    """行为验证：无显式参数时 SEED_MAX_TOOL_ROUNDS 优先，其次产品侧默认，最后 24。"""
+    from codeagent.core.env import CHAT_MAX_TOOL_ROUNDS_DEFAULT
+    from seed.core.env_access import MAX_TOOL_ROUNDS, pick_int
+
+    monkeypatch.delenv("SEED_MAX_TOOL_ROUNDS", raising=False)
+    monkeypatch.setenv(CHAT_MAX_TOOL_ROUNDS_DEFAULT, "16")
+    assert pick_int(24, *MAX_TOOL_ROUNDS, CHAT_MAX_TOOL_ROUNDS_DEFAULT) == 16
+
+    monkeypatch.setenv("SEED_MAX_TOOL_ROUNDS", "20")
+    assert pick_int(24, *MAX_TOOL_ROUNDS, CHAT_MAX_TOOL_ROUNDS_DEFAULT) == 20
+
+    monkeypatch.delenv("SEED_MAX_TOOL_ROUNDS", raising=False)
+    monkeypatch.delenv(CHAT_MAX_TOOL_ROUNDS_DEFAULT, raising=False)
+    assert pick_int(24, *MAX_TOOL_ROUNDS, CHAT_MAX_TOOL_ROUNDS_DEFAULT) == 24

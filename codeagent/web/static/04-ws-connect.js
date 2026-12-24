@@ -210,6 +210,11 @@ const WS_HANDLERS = {
     }
   },
   run_finished: function (j) {
+    // 段数上限用完仍被 max_tool_rounds 截断 → 明确告知用户任务未完成
+    // （此前是静默停止，用户体感「做着做着就断了，没有任何反馈」）
+    if (j.session_id === sessionId && j.auto_continue_exhausted) {
+      systemMsg('warn', '⚠️ 自动续跑已用尽分段上限，任务可能未完成。发送「继续」可接着做。');
+    }
     if (j.session_id) {
       setSessionRunning(j.session_id, false);
       // 标记 completed（绿色），除非用户手动清除过
@@ -225,6 +230,8 @@ const WS_HANDLERS = {
       try {
         window.dispatchEvent(new CustomEvent('ca:run-finished', {
           detail: { sessionId: j.session_id, cancelled: !!j.cancelled,
+                    stopped_reason: j.stopped_reason || '',
+                    auto_continue_exhausted: !!j.auto_continue_exhausted,
                     origin: (window.__chatTurnOrigin || 'typed') }
         }));
       } catch (_) {}
