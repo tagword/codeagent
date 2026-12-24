@@ -1,19 +1,21 @@
 /* 06h-voice-lock.js — 声纹锁：全双工语音只响应主人声音。
  *
- * 后端 /api/audio/voiceprint*（本地 CAM++ ONNX 声纹，不走火山；火山只有管理接口无比对）
- * - 录制 5 秒声纹 → POST /api/audio/voiceprint/enroll（存 ~/.codeagent/voiceprint/owner.json）
- * - 全双工每句语音先 POST /api/audio/voiceprint/verify，score < threshold 就忽略
+ * 后端 /api/audio/voiceprint*（引擎由服务端选：火山声纹 或 本地 CAM++，见 voiceprint_service）
+ * - 录制 6 秒声纹 → POST /api/audio/voiceprint/enroll（存 ~/.codeagent/voiceprint/owner.json）
+ * - 全双工每句语音走 POST /api/audio/voiceprint/transcribe（一步拿到文本+声纹判定），不匹配就忽略
+ *   （旧路径 verifyPcm → /verify 保留给兼容调用）
  * - 开关存 localStorage `oa_voiceprint_enabled`；未注册时开关禁用
- * 测试钩子：window.__voiceLock = {isEnabled, setEnabled, verifyPcm, refresh, status, __setStatus, __startEnroll}
+ * 测试钩子：window.__voiceLock = {isEnabled, setEnabled, verifyPcm, transcribe, refresh, status, __setStatus, __startEnroll}
  */
 (function initVoiceLock() {
   var LS_KEY = 'oa_voiceprint_enabled';
-  var ENROLL_SECONDS = 5;
+  var ENROLL_SECONDS = 6;  // 火山声纹要求 ≥5s，留 1s 余量（采样重采样取整）
   var st = {
     enabled: false,
     available: false,
     enrolled: false,
-    threshold: 0.42,
+    provider: null,
+    threshold: 0.5,
     updatedAt: null,
     durationMs: null
   };
@@ -42,17 +44,22 @@
     if (clearBtn) clearBtn.hidden = !st.enrolled || recording;
     if (enrollBtn) {
       enrollBtn.disabled = recording || !st.available;
-      enrollBtn.textContent = st.enrolled ? '重新录制我的声纹（5 秒）' : '录制我的声纹（5 秒）';
+      enrollBtn.textContent = st.enrolled ? '重新录制我的声纹（6 秒）' : '录制我的声纹（6 秒）';
     }
     if (recording) return;
     if (!st.available) {
-      setHint('声纹模型不可用（缺少本地 CAM++ 模型或 onnxruntime）');
+      setHint('声纹不可用：未配置火山凭据，且本地 CAM++ 模型/onnxruntime 不可用');
     } else if (!st.enrolled) {
-      setHint('尚未注册声纹：先录 5 秒你的声音');
+      setHint('尚未注册声纹：先录 6 秒你的声音');
     } else {
       setHint('声纹已注册' + (st.updatedAt ? '（' + fmtAt(st.updatedAt) + '）' : '')
+        + (st.provider ? ' · ' + providerLabel(st.provider) : '')
         + (st.enabled ? ' · 已开启，全双工只响应你的声音' : ' · 未开启'));
     }
+  }
+
+  function providerLabel(p) {
+    return p === 'volc' ? '火山声纹' : (p === 'campplus' ? '本地 CAM++' : '');
   }
 
   function isEnabled() {
@@ -69,6 +76,7 @@
     if (!j || typeof j !== 'object') return;
     st.available = !!j.available;
     st.enrolled = !!j.enrolled;
+    st.provider = j.provider || st.provider;
     st.threshold = typeof j.threshold === 'number' ? j.threshold : st.threshold;
     st.updatedAt = j.updated_at || null;
     st.durationMs = j.duration_ms || null;
@@ -109,6 +117,32 @@
       return { ok: false, score: data.score, reason: reason };
     } catch (_) {
       return { ok: false, reason: 'error' };
+    }
+  }
+
+  /** 一步拿到「文本 + 声纹判定」。返回 {ok:boolean, text, score, reason}（fail-closed） */
+  async function transcribe(audioBase64, language) {
+    if (!audioBase64) return { ok: false, text: '', reason: 'empty' };
+    try {
+      var resp = await fetch('/api/audio/voiceprint/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          audio_base64: audioBase64,
+          sample_rate: 16000,
+          language: language || 'zh-CN'
+        })
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) return { ok: false, text: '', reason: 'error', detail: data.detail || '' };
+      if (data.match === true) {
+        return { ok: true, text: String(data.text || ''), score: data.score, reason: '' };
+      }
+      if (data.match === null) return { ok: false, text: '', reason: 'not_enrolled' };
+      return { ok: false, text: '', score: data.score, reason: data.reason || 'mismatch' };
+    } catch (_) {
+      return { ok: false, text: '', reason: 'error' };
     }
   }
 
@@ -253,6 +287,7 @@
     isEnabled: isEnabled,
     setEnabled: setEnabled,
     verifyPcm: verifyPcm,
+    transcribe: transcribe,
     refresh: refresh,
     status: function () { return st; },
     __startEnroll: startEnroll,

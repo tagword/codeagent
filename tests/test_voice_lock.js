@@ -128,6 +128,34 @@ async function makeSandbox(opts) {
     assert(r.ok === false && r.reason === 'empty', '空音频 → 拒绝');
   }
 
+  // L4 一步识别 transcribe()（/api/audio/voiceprint/transcribe）
+  {
+    let resp = { ok: true, json: async () => ({ match: true, text: '今天天气不错', score: 0.9 }) };
+    const { sandbox, calls } = await makeSandbox({ enrolled: true, fetch: async () => resp });
+    const vl = sandbox.window.__voiceLock;
+    let r = await vl.transcribe('AAAA', 'zh-CN');
+    assert(r.ok === true && r.text === '今天天气不错', 'transcribe: match=true → 返回文本');
+    const call = calls.filter((c) => c.url === '/api/audio/voiceprint/transcribe').pop();
+    assert(!!call && JSON.parse(call.init.body).sample_rate === 16000, 'transcribe 调用合并接口并带 sample_rate');
+    resp = { ok: true, json: async () => ({ match: false, text: '你好', score: 0.05, reason: 'mismatch' }) };
+    r = await vl.transcribe('AAAA');
+    assert(r.ok === false && r.reason === 'mismatch' && r.text === '', 'transcribe: 异人 → 拒绝且不返回文本');
+    resp = { ok: true, json: async () => ({ match: false, score: null, reason: 'too_short' }) };
+    r = await vl.transcribe('AAAA');
+    assert(r.ok === false && r.reason === 'too_short', 'transcribe: too_short → 拒绝');
+    resp = { ok: true, json: async () => ({ match: null, text: '', enrolled: false }) };
+    r = await vl.transcribe('AAAA');
+    assert(r.ok === false && r.reason === 'not_enrolled', 'transcribe: 未注册 → 拒绝');
+    resp = { ok: false, status: 502, json: async () => ({ detail: 'asr down' }) };
+    r = await vl.transcribe('AAAA');
+    assert(r.ok === false && r.reason === 'error', 'transcribe: 502 → fail-closed');
+    r = await vl.transcribe('');
+    assert(r.ok === false && r.reason === 'empty', 'transcribe: 空音频 → 拒绝');
+  }
+
+  // L1b 06e 在声纹锁开启时走合并接口
+  assert(/__voiceLock\.transcribe\(/.test(duplexSrc), '06e 声纹锁路径调用 window.__voiceLock.transcribe');
+
   if (failed) { console.error('\n' + failed + ' failed'); process.exit(1); }
   console.log('\nALL PASSED');
 })();

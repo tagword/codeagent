@@ -40,6 +40,7 @@ def _body(resp):
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEAGENT_VOICEPRINT_DIR", str(tmp_path))
+    monkeypatch.setenv("CODEAGENT_VOICEPRINT_PROVIDER", "campplus")
     # 假模型：按 PCM 首个样本值给出正交向量，便于验证余弦判定
     def fake_embed(pcm: bytes):
         v = [0.0] * vp.EMBED_DIM

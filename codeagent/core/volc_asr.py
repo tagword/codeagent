@@ -359,3 +359,35 @@ async def _read_final(ws) -> str:
             text = chunk
         if (obj or {}).get("is_last_package") or (frame.flags & FLAG_LAST):
             return text
+
+# 长音频按 15s 切片：一句话识别单请求 >20s 结果会截断/丢失
+LONG_CHUNK_SECONDS = 15
+LONG_CHUNK_BYTES = LONG_CHUNK_SECONDS * 16000 * 2
+
+
+async def transcribe_long(
+    pcm: bytes,
+    *,
+    sample_rate: int = 16000,
+    language: str = "zh-CN",
+    timeout: float = RECOGNIZE_TIMEOUT,
+) -> str:
+    """长音频分片送一句话识别再拼接（单段 ≤ LONG_CHUNK_BYTES）。"""
+    if len(pcm) <= LONG_CHUNK_BYTES:
+        return await transcribe_pcm(pcm, sample_rate=sample_rate, language=language, timeout=timeout)
+    parts: list[str] = []
+    for i in range(0, len(pcm), LONG_CHUNK_BYTES):
+        chunk = pcm[i : i + LONG_CHUNK_BYTES]
+        if not chunk:
+            continue
+        try:
+            t = await transcribe_pcm(chunk, sample_rate=sample_rate, language=language, timeout=timeout)
+        except VolcAsrError:
+            if not parts:
+                raise
+            continue  # 已拿到前面片段，个别片段失败不整体丢弃
+        t = (t or "").strip()
+        if t:
+            parts.append(t)
+    return "".join(parts)
+

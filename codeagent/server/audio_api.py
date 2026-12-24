@@ -9,14 +9,19 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import io
 import logging
+import secrets
 import tempfile
+import time
 import wave
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
+
+from codeagent.core import volc_asr
 
 logger = logging.getLogger(__name__)
 
@@ -71,32 +76,11 @@ def _transcribe_with_preset(preset: dict, wav_bytes: bytes, language: str) -> st
 
 
 async def _transcribe_volc_long(volc_asr, pcm: bytes, *, sample_rate: int, language: str) -> str:
-    """长音频切片送火山一句话识别再拼接（单段 ≤ VOLC_CHUNK_BYTES）。"""
-    if len(pcm) <= VOLC_CHUNK_BYTES:
-        return await volc_asr.transcribe_pcm(
-            pcm, sample_rate=sample_rate, language=language
-        )
-    parts: list[str] = []
-    for i in range(0, len(pcm), VOLC_CHUNK_BYTES):
-        chunk = pcm[i : i + VOLC_CHUNK_BYTES]
-        if not chunk:
-            continue
-        try:
-            t = await volc_asr.transcribe_pcm(
-                chunk, sample_rate=sample_rate, language=language
-            )
-        except volc_asr.VolcAsrError:
-            if not parts:
-                raise
-            continue  # 已拿到前面片段，个别片段失败不整体丢弃
-        t = (t or "").strip()
-        if t:
-            parts.append(t)
-    return "".join(parts)
+    """长音频切片送火山一句话识别再拼接（实现已下沉到 volc_asr.transcribe_long）。"""
+    return await volc_asr.transcribe_long(pcm, sample_rate=sample_rate, language=language)
 
 
 async def api_audio_transcribe(request: Request):
-    from codeagent.core import volc_asr
 
     try:
         body = await request.json()
@@ -174,7 +158,13 @@ async def api_audio_transcribe(request: Request):
     return JSONResponse({"text": text})
 
 
-# ---------------------------------------------------------------- 本地声纹（主人声音校验）
+# ---------------------------------------------------------------- 声纹锁（主人声音校验）
+#
+# 引擎分发在 codeagent.core.voiceprint_service：
+#   volc（需配置 ASR 凭据）或 campplus（本地模型）；provider 选择见该模块文档。
+
+ENROLL_AUDIO_TTL = 300.0  # 注册音频临时公网 URL 有效期（火山要用公网 AudioUrl 拉音频）
+_ENROLL_AUDIO: dict[str, tuple[bytes, float]] = {}
 
 
 async def _read_pcm_body(request: Request):
@@ -207,46 +197,125 @@ async def _read_pcm_body(request: Request):
     return pcm, None
 
 
-async def api_voiceprint_status(request: Request):
-    from codeagent.core import voiceprint
+def _public_origin(request: Request) -> str:
+    """本机对外可访问的 origin（反代场景取 X-Forwarded-*，也可用 CODEAGENT_PUBLIC_BASE_URL 覆盖）。"""
+    from codeagent.core import env as ca_env
 
-    return JSONResponse(voiceprint.status())
+    base = ca_env.pick_default("", "CODEAGENT_PUBLIC_BASE_URL").strip()
+    if base:
+        return base.rstrip("/")
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip() or (
+        request.headers.get("host") or request.url.netloc
+    )
+    return f"{proto or request.url.scheme}://{host}"
+
+
+def _gc_enroll_audio(now: float) -> None:
+    for token, (_, exp) in list(_ENROLL_AUDIO.items()):
+        if exp < now:
+            _ENROLL_AUDIO.pop(token, None)
+
+
+def _missing_speech_config() -> JSONResponse:
+    return JSONResponse(
+        {
+            "detail": "未配置语音识别：请在 config/env 配置 VOLC_ASR_API_KEY"
+            "（或在「模型配置 → 音频」添加转写模型）"
+        },
+        status_code=503,
+    )
+
+
+async def api_voiceprint_status(request: Request):
+    from codeagent.core import voiceprint_service as svc
+
+    return JSONResponse(svc.status())
 
 
 async def api_voiceprint_enroll(request: Request):
-    from codeagent.core import voiceprint
+    from codeagent.core import voiceprint_service as svc
 
     pcm, err = await _read_pcm_body(request)
     if err is not None:
         return err
+    token = None
+    audio_url = None
+    if svc.resolve_provider() == "volc":
+        now = time.time()
+        _gc_enroll_audio(now)
+        token = secrets.token_urlsafe(18)
+        _ENROLL_AUDIO[token] = (_pcm_to_wav_bytes(pcm, SAMPLE_RATE), now + ENROLL_AUDIO_TTL)
+        audio_url = f"{_public_origin(request)}/api/audio/voiceprint/enroll-audio/{token}"
     try:
-        res = await asyncio.to_thread(voiceprint.enroll, pcm)
+        res = await asyncio.to_thread(svc.enroll, pcm, audio_url=audio_url)
     except ValueError as e:
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         logger.exception("voiceprint enroll failed")
         return JSONResponse({"detail": f"声纹注册失败：{e}"}, status_code=500)
+    finally:
+        if token:
+            _ENROLL_AUDIO.pop(token, None)
     return JSONResponse(res)
 
 
+async def api_voiceprint_enroll_audio(request: Request):
+    """一次性公网音频 URL（仅声纹注册期间有效，token 不可枚举）。"""
+    token = request.path_params.get("token", "")
+    item = _ENROLL_AUDIO.get(token) if isinstance(token, str) else None
+    if not item or item[1] < time.time():
+        return Response("not found", status_code=404)
+    return Response(item[0], media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 async def api_voiceprint_verify(request: Request):
-    from codeagent.core import voiceprint
+    from codeagent.core import voiceprint_service as svc
+    from codeagent.core import voiceprint_volc
 
     pcm, err = await _read_pcm_body(request)
     if err is not None:
         return err
     try:
-        res = await asyncio.to_thread(voiceprint.verify, pcm)
+        res = await svc.verify(pcm)
     except ValueError as e:
         return JSONResponse({"detail": str(e)}, status_code=400)
+    except (voiceprint_volc.VolcVoiceprintError, volc_asr.VolcAsrError) as e:
+        logger.warning("voiceprint verify failed: %s", e)
+        return JSONResponse({"detail": f"声纹校验失败：{e}"}, status_code=502)
     except Exception as e:
         logger.exception("voiceprint verify failed")
         return JSONResponse({"detail": f"声纹校验失败：{e}"}, status_code=500)
     return JSONResponse(res)
 
 
-async def api_voiceprint_clear(request: Request):
-    from codeagent.core import voiceprint
+async def api_voiceprint_transcribe(request: Request):
+    """一步拿到「文本 + 声纹判定」：全双工语音锁开启时替代 transcribe+verify 两次调用。"""
+    from codeagent.core import voiceprint_service as svc
+    from codeagent.core import voiceprint_volc
 
-    removed = await asyncio.to_thread(voiceprint.clear)
-    return JSONResponse({"ok": True, "removed": removed, **voiceprint.status()})
+    body = None
+    with contextlib.suppress(Exception):
+        body = await request.json()
+    pcm, err = await _read_pcm_body(request)
+    if err is not None:
+        return err
+    language = str((body or {}).get("language") or "zh-CN").strip() or "zh-CN"
+    if not volc_asr.volc_asr_configured():
+        return _missing_speech_config()
+    try:
+        res = await svc.recognize_with_lock(pcm, sample_rate=SAMPLE_RATE, language=language)
+    except (voiceprint_volc.VolcVoiceprintError, volc_asr.VolcAsrError) as e:
+        logger.warning("voiceprint transcribe failed: %s", e)
+        return JSONResponse({"detail": f"语音识别失败：{e}"}, status_code=502)
+    except Exception as e:
+        logger.exception("voiceprint transcribe failed")
+        return JSONResponse({"detail": f"语音识别失败：{e}"}, status_code=500)
+    return JSONResponse(res)
+
+
+async def api_voiceprint_clear(request: Request):
+    from codeagent.core import voiceprint_service as svc
+
+    removed = await asyncio.to_thread(svc.clear)
+    return JSONResponse({"ok": True, "removed": removed, **svc.status()})

@@ -900,47 +900,62 @@ function duplexIsMeaningful(text) {
 
   // ---------- 识别 + 自动发送 ----------
 
-  async function transcribeAndSend(audioBase64) {
-    // 声纹锁（06h）：全双工只听主人声音；不匹配就不送 ASR，直接忽略
-    if (window.__voiceLock && typeof window.__voiceLock.isEnabled === 'function'
-        && window.__voiceLock.isEnabled()) {
-      var lockRes = null;
-      try { lockRes = await window.__voiceLock.verifyPcm(audioBase64); } catch (_) { lockRes = null; }
-      if (!active) return;
-      if (!lockRes || !lockRes.ok) {
-        var why = (lockRes && lockRes.reason === 'too_short')
-          ? '语音太短，无法验证声纹，已忽略'
-          : ((lockRes && lockRes.reason === 'error') ? '声纹校验失败，已忽略' : '不是主人的声音，已忽略');
-        if (bargeCand) {
-          var prevCand = bargeCand;
-          bargeCand = null;
-          abandonBargeCandidateRestore(prevCand);
-        }
-        setStatus(state, why);
-        beep(300, 0.09);
-        return;
-      }
+  function ignoreByVoiceLock(lockRes) {
+    var why = (lockRes && lockRes.reason === 'too_short')
+      ? '语音太短，无法验证声纹，已忽略'
+      : ((lockRes && lockRes.reason === 'error') ? '声纹校验失败，已忽略' : '不是主人的声音，已忽略');
+    if (bargeCand) {
+      var prevCand = bargeCand;
+      bargeCand = null;
+      abandonBargeCandidateRestore(prevCand);
     }
+    setStatus(state, why);
+    beep(300, 0.09);
+  }
+
+  async function fetchTranscript(audioBase64) {
+    var resp = await fetch('/api/audio/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        audio_base64: audioBase64,
+        sample_rate: 16000,
+        language: 'zh-CN',
+        audio_llm_id: (typeof getSelectedAudioModel === 'function'
+          ? getSelectedAudioModel() : '') || undefined
+      })
+    });
+    var data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.detail || resp.statusText || '转写失败');
+    return String(data.text || '').trim();
+  }
+
+  async function transcribeAndSend(audioBase64) {
+    var useLock = !!(window.__voiceLock && typeof window.__voiceLock.isEnabled === 'function'
+        && window.__voiceLock.isEnabled());
     var fromState = state;
     if (bargeCand) setStatus(fromState, duplexStatusLabel('transcribing'), true);
     else if (fromState === 'capturing') setStatus('transcribing', duplexStatusLabel('transcribing'));
     var text = '';
     try {
-      var resp = await fetch('/api/audio/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          audio_base64: audioBase64,
-          sample_rate: 16000,
-          language: 'zh-CN',
-          audio_llm_id: (typeof getSelectedAudioModel === 'function'
-            ? getSelectedAudioModel() : '') || undefined
-        })
-      });
-      var data = await resp.json().catch(function () { return {}; });
-      if (!resp.ok) throw new Error(data.detail || resp.statusText || '转写失败');
-      text = String(data.text || '').trim();
+      if (useLock && typeof window.__voiceLock.transcribe === 'function') {
+        // 声纹锁：一步拿「文本 + 声纹判定」（火山引擎一次调用同时完成 ASR 与声纹比对）
+        var lockRes = null;
+        try { lockRes = await window.__voiceLock.transcribe(audioBase64, 'zh-CN'); } catch (_) { lockRes = null; }
+        if (!active) return;
+        if (!lockRes || !lockRes.ok) { ignoreByVoiceLock(lockRes); return; }
+        text = String(lockRes.text || '').trim();
+      } else {
+        if (useLock) {
+          // 旧路径：先本地 verify 再转写
+          var vr = null;
+          try { vr = await window.__voiceLock.verifyPcm(audioBase64); } catch (_) { vr = null; }
+          if (!active) return;
+          if (!vr || !vr.ok) { ignoreByVoiceLock(vr); return; }
+        }
+        text = await fetchTranscript(audioBase64);
+      }
     } catch (_) {
       if (!active) return;
       if (bargeCand) { abandonBargeCandidate(); return; }

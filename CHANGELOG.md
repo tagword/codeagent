@@ -2,6 +2,28 @@
 
 ### 新增
 
+- **声纹锁升级：火山引擎声纹引擎 + 一次调用完成「识别 + 声纹比对」**
+  - 背景：火山声纹比对比内嵌在大模型流式 ASR（`bigmodel_async`）里，返回
+    `utterances[].attributes.voiceprint_matches[].similarity`；注册走管理 API `UpdateVoiceprint`
+    （需要公网可拉的 `AudioUrl`，5~30s）
+  - 新增 `codeagent/core/voiceprint_volc.py`：`register_voiceprint` / `delete_voiceprint` /
+    `recognize`（流式发 PCM，取最终包最高相似度与文本）；资源 `volc.bigasr.sauc.duration`
+  - 新增 `codeagent/core/voiceprint_service.py`：provider 选择（`CODEAGENT_VOICEPRINT_PROVIDER`
+    = auto|volc|campplus，auto 规则：已注册档案的引擎 > 火山 > 本地 CAM++）、单主人档案、
+    阈值分引擎（volc 0.5 / campplus 0.42，`CODEAGENT_VOICEPRINT_THRESHOLD` 统一覆盖）、
+    `enroll` / `verify` / `recognize_with_lock` / `clear`（清除时同步删远端声纹）
+  - 路由：新增 `POST /api/audio/voiceprint/transcribe`（一步返回 `{text, match, score, threshold, reason}`）；
+    新增公开 `GET /api/audio/voiceprint/enroll-audio/{token}`（注册期一次性公网音频 URL，300s 过期，
+    URL 由请求 `X-Forwarded-*` 或 `CODEAGENT_PUBLIC_BASE_URL` 推导）；`enroll`/`verify`/`status`/`clear` 改走 service
+  - 前端：`06h-voice-lock.js` 新增 `transcribe()` 与 provider 文案；`06e-voice-duplex.js` 声纹锁开启时
+    走合并接口（省一次 ASR 调用），不匹配/太短/未注册/失败一律 fail-closed 忽略
+  - `volc_asr.transcribe_long`：长音频分片逻辑下沉到 core，`audio_api._transcribe_volc_long` 改为委托
+  - 实测（火山，8.6s 注册音频）：同人 0.9152（返回文本）/ 异人 0.1051（文本置空）；注册 6s 录音（前端 6 秒，火山下限 5 秒）
+  - 测试：新增 `tests/test_voiceprint_volc.py` 20 项、`tests/test_voice_lock.js` +transcribe 8 断言；
+    全量 980 passed / 1 skipped；ruff 通过
+
+### 新增
+
 - **声纹锁：全双工语音只听主人声音（本地 CAM++ 声纹）**
   - 背景：火山声纹只有管理接口（注册/查询/删除）无比对/识别接口，本地用 CAM++ ONNX 完成比对
   - 新增 `codeagent/core/voiceprint.py`：80 维 Kaldi fbank + CMN → CAM++（28MB ONNX，192 维 embedding）

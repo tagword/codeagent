@@ -170,6 +170,9 @@ def is_public_webui_route(path: str, method: str) -> bool:
     # File-serve for local images (path validation in handler)
     if path == "/api/file-serve" and method == "GET":
         return True
+    # 声纹注册：火山管理 API 需拉取公网 AudioUrl（随机 token，仅注册期间有效）
+    if method in ("GET", "HEAD") and path.startswith("/api/audio/voiceprint/enroll-audio/"):
+        return True
     # A2A 协议端点：Agent Card 是公开发现端点；/a2a 用 Bearer token 独立校验
     # （不走 cookie，见 codeagent/server/a2a/handlers.py）
     if path == "/.well-known/agent-card.json" and method == "GET":

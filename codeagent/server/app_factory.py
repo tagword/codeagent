@@ -685,7 +685,9 @@ def create_app():
         api_audio_transcribe,
         api_voiceprint_clear,
         api_voiceprint_enroll,
+        api_voiceprint_enroll_audio,
         api_voiceprint_status,
+        api_voiceprint_transcribe,
         api_voiceprint_verify,
     )
     from codeagent.server.tts_api import api_tts
@@ -739,7 +741,17 @@ def create_app():
         Route("/api/audio/voiceprint", api_voiceprint_status, methods=["GET"]),
         Route("/api/audio/voiceprint", api_voiceprint_clear, methods=["DELETE"]),
         Route("/api/audio/voiceprint/enroll", api_voiceprint_enroll, methods=["POST"]),
+        Route(
+            "/api/audio/voiceprint/enroll-audio/{token:path}",
+            api_voiceprint_enroll_audio,
+            methods=["GET"],
+        ),
         Route("/api/audio/voiceprint/verify", api_voiceprint_verify, methods=["POST"]),
+        Route(
+            "/api/audio/voiceprint/transcribe",
+            api_voiceprint_transcribe,
+            methods=["POST"],
+        ),
         # ── A2A 协议端点（agent 间通信标准；见 codeagent/server/a2a/）──
         Route("/.well-known/agent-card.json", a2a_agent_card, methods=["GET"]),
         Route("/a2a", a2a_jsonrpc, methods=["POST"]),
