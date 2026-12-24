@@ -326,7 +326,9 @@ function _teamRunToMarkdown(run) {
   if (run.error) lines.push('- 错误：' + run.error);
   lines.push('');
   (run.steps || []).forEach(function (s, i) {
-    lines.push('## ' + (i + 1) + '. ' + (s.agent_id || '?') + ' [' + (s.status || '') + ']');
+    var _u = s.usage && typeof s.usage === 'object' ? Number(s.usage.total_tokens || 0) : 0;
+    lines.push('## ' + (i + 1) + '. ' + (s.agent_id || '?') + ' [' + (s.status || '') + ']'
+      + (_u ? ' · ' + _u + ' tokens' : ''));
     if (s.input) lines.push('> 输入：' + String(s.input).slice(0, 300));
     lines.push('');
     lines.push(s.output || '（无输出）');
@@ -382,9 +384,36 @@ function downloadTeamRunResult() {
 }
 
 function _runHeadHtml(run) {
+  var _tot = _runUsageTotal(run);
   return '<div class="team-run-status">' + _teamStatusIcon(run.status) + ' ' + escHtml(run.status)
     + (run.error ? ' <span class="team-run-error">' + escHtml(run.error) + '</span>' : '')
+    + (_tot ? ' <span class="team-run-usage">' + escHtml(_fmtTokens(_tot)) + '</span>' : '')
     + '</div>';
+}
+
+function _stepUsageHtml(s) {
+  var u = s && s.usage;
+  if (!u || typeof u !== 'object') return '';
+  var tt = Number(u.total_tokens || 0);
+  if (!tt) return '';
+  var tip = '输入 ' + Number(u.prompt_tokens || 0) + ' / 输出 ' + Number(u.completion_tokens || 0) + ' tokens'
+    + (u.model ? ' · ' + u.model : '');
+  return '<span class="team-step__usage" title="' + escAttr(tip) + '">' + escHtml(_fmtTokens(tt)) + '</span>';
+}
+
+function _fmtTokens(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M tok';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k tok';
+  return n + ' tok';
+}
+
+function _runUsageTotal(run) {
+  var total = 0;
+  (run && run.steps || []).forEach(function (s) {
+    var u = s && s.usage;
+    if (u && typeof u === 'object') total += Number(u.total_tokens || 0);
+  });
+  return total;
 }
 
 function _stepsHtml(run) {
@@ -397,11 +426,13 @@ function _stepsHtml(run) {
       ? '<div class="team-step__output"><pre>' + escHtml(out) + '</pre></div>'
       : '<div class="team-step__output team-step__output--empty">（该步骤暂无输出）</div>';
     var inp = s.input ? '<div class="team-step__input"><span class="team-step__lbl">输入</span>' + escHtml(String(s.input).slice(0, 200)) + '</div>' : '';
+    var cost = _stepUsageHtml(s);
     return '<div class="team-step team-step--' + escAttr(s.status) + '">'
       + '<div class="team-step__head">'
       + '<span class="team-step__icon">' + icon + '</span>'
       + '<span class="team-step__agent">' + escHtml(s.agent_id || '?') + '</span>'
       + '<span class="team-step__type">' + escHtml(s.type || '') + '</span>'
+      + cost
       + '<span class="team-step__status">' + _teamStatusIcon(s.status) + ' ' + escHtml(s.status) + '</span>'
       + '</div>'
       + inp

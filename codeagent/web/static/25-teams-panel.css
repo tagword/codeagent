@@ -70,6 +70,8 @@
 .team-step__agent { font-weight: 600; font-family: ui-monospace, monospace; }
 .team-step__type { color: var(--text-dim, #888); font-size: .75rem; }
 .team-step__status { margin-left: auto; font-size: .78rem; }
+.team-step__usage { font-size: .72rem; color: var(--muted, #888); white-space: nowrap; }
+.team-run-usage { font-size: .78rem; color: var(--muted, #888); margin-left: 8px; }
 .team-step__input { margin-top: 6px; font-size: .8rem; color: var(--text-dim, #888); }
 .team-step__lbl { color: var(--accent, #4f46e5); margin-right: 4px; }
 .team-step__output { margin-top: 6px; }
