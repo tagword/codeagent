@@ -53,7 +53,7 @@ class LLMWorkerHandle:
 
     agent_id: str = "default"
     project_id: str = ""
-    max_tool_rounds: int = 12
+    max_tool_rounds: int = 24
     session_prefix: str = "delegate"
     _call_seq: int = field(default=0, init=False, repr=False)
     _worker: Any = field(default=None, init=False, repr=False)
