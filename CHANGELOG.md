@@ -2,6 +2,13 @@
 
 ### 改进
 
+- **拆分 `webui_api_app.py`（377 → 78 行）—— 纯 helper 抽到 `webui_api_helpers.py`**
+  - 18 个无 app 依赖的纯函数（`_parse_env_file` / `_safe_under` / `_resolve_project_id` /
+    `_session_history_json_for_session` / `_llm_probe_response` 等）搬进 `codeagent/server/webui_api_helpers.py`
+  - `webui_api_app.py` 只留 `build_webui_api_app` + re-export（既有 `from ...webui_api_app import _xxx` 路径不变）
+  - 路由表逐条比对：91 条 path+methods 完全一致
+  - 测试：`tests/test_archive_probe.py` 两处 `mod.asyncio` 桩改指 `webui_api_helpers`；全量 937 passed / 1 skipped
+
 - **团队运行面板展示 token 用量**
   - `codeagent/web/static/25-teams-panel.js`：步骤头显示 `21.2k tok`（悬停看 输入/输出/模型），
     运行状态行显示整次运行合计；Markdown 导出每步带 `· N tokens`
