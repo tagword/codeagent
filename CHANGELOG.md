@@ -3,15 +3,15 @@
 ### 改进
 
 - **LLM 投影快照（`sessions/_audit/`）加保留策略，并可在 Web UI 管理**
-  - 新增两个配置：`SEED_LLM_PROJECTION_AUDIT_KEEP`（每会话保留最近 N 份，默认 60，0=不限）、
-    `SEED_LLM_PROJECTION_AUDIT_MAX_DAYS`（最长保留天数，默认 30，0=不限）；产品别名 `CODEAGENT_LLM_PROJECTION_AUDIT_*`
+  - 配置：`SEED_LLM_PROJECTION_AUDIT_MAX_DAYS`（最长保留天数，默认 30，0=不限）；产品别名 `CODEAGENT_LLM_PROJECTION_AUDIT_MAX_DAYS`
+    （**不再有「每会话保留份数」上限**，只按天数控制）
   - `seed/core/projection_audit.py`：`prune_projection_audit` / `prune_projection_audit_root` / `prune_projection_audit_all`，
-    按 seq 保留最新 N 份 + 按 mtime 过期清理，同步重写 `index.jsonl`（`_seq` 不回退）；每次写入后每 20 次机会式清理
+    按 mtime 过期清理，同步重写 `index.jsonl`（`_seq` 不回退）；每次写入后每 20 次机会式清理
   - 删除会话时一并清理其 `_audit/<session>/` 目录（`delete_stored_session`）
   - Web UI：设置 → 「对话快照（LLM 投影审计）」面板（`11i-projection-audit.js`），显示现有会话数/份数/占用，
-    可改保留份数/天数并「保存策略」或「立即清理」
+    可改保留天数并「保存策略」或「立即清理」
   - API：`GET/POST /api/ui/projection-audit`、`POST /api/ui/projection-audit/prune`
-  - 测试：`seed/tests/test_projection_audit.py` 新增 6 项（按份数/按天数/不限/dry-run/根目录遍历/env 解析）、
+  - 测试：`seed/tests/test_projection_audit.py` 新增 6 项（按天数/不限/dry-run/根目录遍历/无份数上限/env 解析）、
     `codeagent/tests/test_projection_audit_api.py` 3 项
   - 一次性清理：38G 快照 → 510M（264 会话，保留 1812 份）
 

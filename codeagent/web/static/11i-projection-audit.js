@@ -1,6 +1,6 @@
 /** 对话快照（LLM 投影审计）保留策略面板。
- *  GET  /api/ui/projection-audit        → {enabled, keep, max_days, stats}
- *  POST /api/ui/projection-audit        → 保存 keep / max_days
+ *  GET  /api/ui/projection-audit        → {enabled, max_days, stats}
+ *  POST /api/ui/projection-audit        → 保存 max_days
  *  POST /api/ui/projection-audit/prune  → 立即清理（dry_run 可选）
  */
 (function () {
@@ -39,9 +39,7 @@
       var r = await fetch('/api/ui/projection-audit');
       if (!r.ok) throw new Error(r.statusText);
       var j = await r.json();
-      var inpKeep = document.getElementById('inpAuditKeep');
       var inpDays = document.getElementById('inpAuditMaxDays');
-      if (inpKeep) inpKeep.value = (j.keep === undefined || j.keep === null) ? 60 : j.keep;
       if (inpDays) inpDays.value = (j.max_days === undefined || j.max_days === null) ? 30 : j.max_days;
       renderStats(j);
       setStatus('auditStatus', '');
@@ -54,14 +52,12 @@
     saveBtn.addEventListener('click', async function () {
       setStatus('auditStatus', '保存中…');
       try {
-        var keep = parseInt(document.getElementById('inpAuditKeep').value, 10);
         var days = parseInt(document.getElementById('inpAuditMaxDays').value, 10);
-        if (isNaN(keep) || keep < 0) throw new Error('保留份数必须是非负整数');
         if (isNaN(days) || days < 0) throw new Error('保留天数必须是非负整数');
         var r = await fetch('/api/ui/projection-audit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ keep: keep, max_days: days }),
+          body: JSON.stringify({ max_days: days }),
         });
         var j = await r.json().catch(function () { return {}; });
         if (!r.ok) throw new Error(j.detail || r.statusText);

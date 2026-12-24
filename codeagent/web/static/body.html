@@ -495,14 +495,9 @@
           </div>
           <p class="section__desc" style="margin-bottom:var(--sp-4);">
             每轮把发给模型的完整消息存一份快照，用于排查「模型答得不对」时回看当时的上下文。
-            快照很占磁盘，这里可以设定保留策略。
+            快照很占磁盘，这里可以设定保留天数（不设份数上限）。
           </p>
           <div class="chat-env-form">
-            <div class="form-row">
-              <label class="form-label" for="inpAuditKeep">每会话保留最近</label>
-              <input type="number" id="inpAuditKeep" class="form-input-sm" min="0" max="10000" value="60"/>
-              <span class="form-hint">份快照（0 = 不限）</span>
-            </div>
             <div class="form-row">
               <label class="form-label" for="inpAuditMaxDays">最长保留</label>
               <input type="number" id="inpAuditMaxDays" class="form-input-sm" min="0" max="3650" value="30"/>

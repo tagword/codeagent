@@ -133,13 +133,11 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
         from codeagent.core.projection_audit_stats import audit_storage_stats
         from seed.core.projection_audit import (
             projection_audit_enabled,
-            projection_audit_keep,
             projection_audit_max_days,
         )
 
         return JSONResponse({
             "enabled": projection_audit_enabled(),
-            "keep": projection_audit_keep(),
             "max_days": projection_audit_max_days(),
             "stats": audit_storage_stats(),
         })
@@ -154,14 +152,6 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
         except Exception:
             return JSONResponse({"detail": "invalid json"}, status_code=400)
         updates: dict[str, str] = {}
-        if "keep" in body:
-            try:
-                keep = int(body["keep"])
-            except (TypeError, ValueError):
-                return JSONResponse({"detail": "keep must be integer"}, status_code=400)
-            if keep < 0:
-                return JSONResponse({"detail": "keep must be >= 0"}, status_code=400)
-            updates[ca_env.LLM_PROJECTION_AUDIT_KEEP] = str(keep)
         if "max_days" in body:
             try:
                 days = int(body["max_days"])
@@ -195,14 +185,12 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
         except Exception:
             body = {}
         dry_run = bool(body.get("dry_run")) if isinstance(body, dict) else False
-        keep = body.get("keep") if isinstance(body, dict) else None
         max_days = body.get("max_days") if isinstance(body, dict) else None
         try:
-            keep = int(keep) if keep is not None else None
             max_days = int(max_days) if max_days is not None else None
         except (TypeError, ValueError):
-            return JSONResponse({"detail": "keep/max_days must be integer"}, status_code=400)
-        stats = prune_projection_audit_all(keep=keep, max_days=max_days, dry_run=dry_run)
+            return JSONResponse({"detail": "max_days must be integer"}, status_code=400)
+        stats = prune_projection_audit_all(max_days=max_days, dry_run=dry_run)
         return JSONResponse({"ok": True, "dry_run": dry_run, **stats})
 
     async def api_tts_options(_: Request) -> JSONResponse:
