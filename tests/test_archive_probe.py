@@ -63,7 +63,7 @@ def test_probe_rejects_non_http_scheme():
 
 def test_probe_accepts_http_base_url():
     # 只测校验通过分支（不真发请求）：mock urllib 探测
-    import codeagent.server.webui_api_app as mod
+    import codeagent.server.webui_api_helpers as mod
 
     async def fake_to_thread(fn):
         return True, "ok-model"
@@ -84,7 +84,7 @@ def test_probe_accepts_http_base_url():
 def test_probe_failed_probe_returns_502():
     import unittest.mock as mock
 
-    import codeagent.server.webui_api_app as mod
+    import codeagent.server.webui_api_helpers as mod
 
     async def fake_to_thread(fn):
         return False, "connect refused"
