@@ -130,6 +130,8 @@ function _bindNewProjectDialogForm(btnConfirm, btnCancel, btnClose, inpName, dia
       // 兜底自行取，避免调用方漏传时整段绑定因 ReferenceError 失败。
       dialog = dialog || document.getElementById('newProjectDialog');
       var inpPathEl = document.getElementById('inpNewProjectPath');
+      // inpPath 是 05c showNewProjectDialog 的局部变量，跨函数不可见 → 必须在此自行取
+      var inpPath = inpPathEl;
       if (typeof closeDialog !== 'function') closeDialog = function () { if (dialog) dialog.style.display = 'none'; };
       if (typeof onSubmit !== 'function') onSubmit = function () {};
 
@@ -141,7 +143,7 @@ function _bindNewProjectDialogForm(btnConfirm, btnCancel, btnClose, inpName, dia
         if (e.key === 'Enter') onSubmit();
         if (e.key === 'Escape') closeDialog();
       });
-      inpPath.addEventListener('keydown', function(e) {
+      if (inpPath) inpPath.addEventListener('keydown', function(e) {
         if (e.key === 'Enter') onSubmit();
         if (e.key === 'Escape') closeDialog();
       });
@@ -158,7 +160,6 @@ function _bindNewProjectDialogForm(btnConfirm, btnCancel, btnClose, inpName, dia
     // ---- 目录选择器：服务端调系统对话框（macOS choose folder / Win 文件夹选择器），返回完整路径 ---- //
     function initNativeDirPicker() {
       var btnBrowse = document.getElementById('btnBrowseDir');
-      var inpPath = inpPathEl || document.getElementById('inpNewProjectPath');
       if (!btnBrowse || btnBrowse.dataset.bound) return;
       btnBrowse.dataset.bound = '1';
 

@@ -233,3 +233,21 @@ def test_webui_dialog_init_does_not_swallow_errors():
     src = p.read_text(encoding="utf-8")
     assert "catch (_) {}" not in src, "catch 不能完全静默，否则绑定失败无从发现"
     assert "console.error" in src
+
+
+def test_bind_new_project_dialog_form_declares_own_locals():
+    """_bindNewProjectDialogForm 不得引用 05c showNewProjectDialog 的局部变量。
+
+    回归（2026-12-24）：05d 的 _bindNewProjectDialogForm 直接使用 inpPath
+    （05c 的局部变量），跨函数不可见 → ReferenceError 被 catch 吞掉
+    → 「新建项目对话框初始化失败：ReferenceError: inpPath is not defined」。
+    """
+    import re
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent.parent / "codeagent" / "web" / "static" / "05d-project-create.js"
+    src = p.read_text(encoding="utf-8")
+    start = src.index("function _bindNewProjectDialogForm")
+    body = src[start:]
+    # 函数体内必须自己声明 inpPath
+    assert re.search(r"\bvar\s+inpPath\s*=", body), "05d 必须自行声明 inpPath，不能依赖 05c 的局部变量"
