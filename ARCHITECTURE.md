@@ -63,7 +63,9 @@ codeagent/
 │   │
 │   ├── server/
 │   │   ├── app_factory.py      # Starlette/FastAPI 应用工厂
-│   │   ├── webui_api_app.py    # WebUI API 路由
+│   │   ├── webui_api_app.py    # WebUI API 装配壳（build_webui_api_app + re-export）
+│   │   ├── webui_api_helpers.py # WebUI 纯 helper（env/路径/session 历史等，18 个）
+│   │   ├── webui_handlers_*.py # 按域拆的 WebUI 路由（auth/agents/teams/sessions/...）
 │   │   └── ...                 # 其他 API 模块
 │   │
 │   ├── web/
@@ -109,7 +111,7 @@ codeagent/
 
 ### Server (`codeagent/server/`)
 - Starlette/FastAPI 应用工厂 (`app_factory.py`)
-- REST API 路由 (`webui_api_app.py`)
+- REST API 路由 (`webui_api_app.py` 装配 + `webui_handlers_*` 各域 + `webui_api_helpers` 纯函数)
   - 会话管理 (CRUD、历史)
   - Agent 管理 (CRUD、presets、sessions)
   - Team/Hub (CRUD、run、SSE)
