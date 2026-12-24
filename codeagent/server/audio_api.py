@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 MAX_PCM_BYTES = 5 * 1024 * 1024  # ≈ 2.5 分钟 @16k/16bit/mono
+# 火山一句话识别（bigmodel_nostream）单次请求有长度上限，实测 >20s 的整段音频
+# 结果会被截断/丢失。长音频按 ~15s 切片分送再拼接，避免「说了 30 秒只记到一点点」。
+VOLC_CHUNK_SECONDS = 15
+VOLC_CHUNK_BYTES = VOLC_CHUNK_SECONDS * SAMPLE_RATE * 2
 
 
 def _decode_pcm(audio_base64: str) -> bytes:
@@ -64,6 +68,31 @@ def _transcribe_with_preset(preset: dict, wav_bytes: bytes, language: str) -> st
         )
     finally:
         tmp.unlink(missing_ok=True)
+
+
+async def _transcribe_volc_long(volc_asr, pcm: bytes, *, sample_rate: int, language: str) -> str:
+    """长音频切片送火山一句话识别再拼接（单段 ≤ VOLC_CHUNK_BYTES）。"""
+    if len(pcm) <= VOLC_CHUNK_BYTES:
+        return await volc_asr.transcribe_pcm(
+            pcm, sample_rate=sample_rate, language=language
+        )
+    parts: list[str] = []
+    for i in range(0, len(pcm), VOLC_CHUNK_BYTES):
+        chunk = pcm[i : i + VOLC_CHUNK_BYTES]
+        if not chunk:
+            continue
+        try:
+            t = await volc_asr.transcribe_pcm(
+                chunk, sample_rate=sample_rate, language=language
+            )
+        except volc_asr.VolcAsrError:
+            if not parts:
+                raise
+            continue  # 已拿到前面片段，个别片段失败不整体丢弃
+        t = (t or "").strip()
+        if t:
+            parts.append(t)
+    return "".join(parts)
 
 
 async def api_audio_transcribe(request: Request):
@@ -132,8 +161,8 @@ async def api_audio_transcribe(request: Request):
             status_code=503,
         )
     try:
-        text = await volc_asr.transcribe_pcm(
-            pcm, sample_rate=sample_rate, language=language
+        text = await _transcribe_volc_long(
+            volc_asr, pcm, sample_rate=sample_rate, language=language
         )
     except volc_asr.VolcAsrError as e:
         logger.warning("audio transcribe failed: %s", e)

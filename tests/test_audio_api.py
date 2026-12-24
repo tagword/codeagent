@@ -100,6 +100,45 @@ def test_transcribe_success(monkeypatch):
     assert called["language"] == "zh-CN"
 
 
+def test_long_audio_chunked(monkeypatch):
+    """超过 15s 的音频切片送识别再拼接，避免火山一句话识别截断。"""
+    from codeagent.core import volc_asr
+
+    monkeypatch.setattr(volc_asr, "volc_asr_configured", lambda: True)
+    calls = []
+
+    async def _fake(pcm, *, sample_rate=16000, language="zh-CN", timeout=30.0):
+        calls.append(len(pcm))
+        return f"第{len(calls)}段"
+
+    monkeypatch.setattr(volc_asr, "transcribe_pcm", _fake)
+    pcm = b"\x01\x00" * (audio_api.VOLC_CHUNK_BYTES // 2 + 50)
+    resp = _call({"audio_base64": _b64(pcm), "sample_rate": 16000})
+    assert resp.status_code == 200
+    assert len(calls) == 2
+    assert calls[0] == audio_api.VOLC_CHUNK_BYTES
+    assert _body(resp)["text"] == "第1段第2段"
+
+
+def test_long_audio_partial_failure_kept(monkeypatch):
+    from codeagent.core import volc_asr
+
+    monkeypatch.setattr(volc_asr, "volc_asr_configured", lambda: True)
+    n = {"i": 0}
+
+    async def _fake(pcm, **kw):
+        n["i"] += 1
+        if n["i"] == 2:
+            raise volc_asr.VolcAsrError("超时")
+        return "第一段"
+
+    monkeypatch.setattr(volc_asr, "transcribe_pcm", _fake)
+    pcm = b"\x01\x00" * (audio_api.VOLC_CHUNK_BYTES // 2 + 50)
+    resp = _call({"audio_base64": _b64(pcm), "sample_rate": 16000})
+    assert resp.status_code == 200
+    assert _body(resp)["text"] == "第一段"
+
+
 def test_transcribe_failure_502(monkeypatch):
     from codeagent.core import volc_asr
 

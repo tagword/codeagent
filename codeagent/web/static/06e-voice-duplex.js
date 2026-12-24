@@ -28,7 +28,7 @@ var DUPLEX_DEFAULT_CFG = {
   endSilenceMs: 1600,      // 尾静音多久算一句结束（驾驶场景句中停顿长，别太短）
   mergeWaitMs: 900,        // 识别出文字后等多久再发送（期间再开口则合并进同一句）
   minSpeechMs: 350,        // 短于它视为噪声丢弃
-  maxSegmentMs: 25000,     // 单句最长（超长自动送识别）
+  maxSegmentMs: 12000,     // 单句最长（超长自动送识别；火山一句话识别 >20s 会截断，切短点）
   prerollMs: 320,          // 起说前保留的前摇，避免吞掉第一个字
   bargeMs: 520,            // 打断窗口内至少这么多毫秒是「像人声且够大声」
   bargeWindowMs: 900,      // 打断判定滑窗：最近 900ms 里 ≥520ms 是人声才算（咳嗽 ~300ms 过不了）
