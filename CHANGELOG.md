@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.18 (2026-12-29)
+
+### 依赖（补上依赖库版本下限）
+
+- `seed-kernel>=1.0.25`（此前无下限）：本版用到的 session-bus 注入点 / `chat_ctx` /
+  中途压缩孤儿修复 / projection_audit 保留策略 / agent_tools 分层判定
+- `seed-toolbox[code]>=1.0.10`（原 `>=1.0.9`）：`session_list/message/status/cancel` 会话间消息工具
+- `seed-model-providers>=1.0.5`（不变，已是最新）
+- 先发布上游再发本包：seed-kernel v1.0.25、seed-toolbox v1.0.10
+
 ## 1.2.17 (2026-12-29)
 
 ### 新增
