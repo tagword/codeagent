@@ -79,3 +79,24 @@ def test_frontend_fieldset_present():
     assert 'id="fieldsetEnvParams"' in body
     js = (Path(__file__).resolve().parents[1] / "codeagent/web/static/01h-env-params.js").read_text(encoding="utf-8")
     assert "/api/ui/env/params" in js
+
+
+def test_system_params_hidden_behind_showall_toggle():
+    """默认只显示终端用户参数；系统与调试参数需打开「显示全部参数」开关才显示。"""
+    root = Path(__file__).resolve().parents[1]
+    body = (root / "codeagent/web/static/body.html").read_text(encoding="utf-8")
+    js = (root / "codeagent/web/static/01h-env-params.js").read_text(encoding="utf-8")
+    css = (root / "codeagent/web/static/18-env-params.css").read_text(encoding="utf-8")
+    # 开关存在
+    assert 'id="btnEnvParamsShowAll"' in body
+    assert 'id="chkEnvParamsShowAll"' in body
+    # 系统组默认隐藏（不再是默认展开展示的 details）
+    assert 'id="envParamsSystemGroup" style="display:none;"' in body
+    assert '<details class="env-params-group" id="envParamsSystemGroup"' not in body
+    # JS：开关切换 + localStorage 记忆 + 过滤时跳过隐藏组
+    assert "ca.envParams.showAll" in js
+    assert "chkEnvParamsShowAll" in js
+    assert "closest('#envParamsSystemGroup')" in js
+    assert "btnEnvParamsShowAll" in js
+    # 样式
+    assert ".env-showall" in css

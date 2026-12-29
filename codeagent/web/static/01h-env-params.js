@@ -1,12 +1,32 @@
 /* 01h-env-params.js — 配置页「全部参数」区块。
  * 数据来自 GET /api/ui/env/params（注册表 codeagent/core/env_params.py 驱动），
- * 分为「终端用户参数」(group=user) 与「系统与调试参数」(group=system，默认折叠)。
+ * 分为「终端用户参数」(group=user) 与「系统与调试参数」(group=system)。
+ * 默认只显示终端用户参数；打开右上角「显示全部参数」开关后才显示系统与调试参数（状态记 localStorage）。
  * 只提交改动过的字段；secret 返回 MASK，未改动时原样回传会被后端忽略。 */
 (function initEnvParams() {
   var MASK = '******';
-  var state = { params: [], originals: {}, loaded: false };
+  var SHOWALL_KEY = 'ca.envParams.showAll';
+  var state = { params: [], originals: {}, loaded: false, showAll: false };
 
   function el(id) { return document.getElementById(id); }
+
+  function readShowAll() {
+    try { return localStorage.getItem(SHOWALL_KEY) === '1'; } catch (_) { return false; }
+  }
+
+  function writeShowAll(v) {
+    try { localStorage.setItem(SHOWALL_KEY, v ? '1' : '0'); } catch (_) {}
+  }
+
+  function syncShowAll() {
+    var t = el('chkEnvParamsShowAll');
+    if (t) {
+      t.classList.toggle('on', state.showAll);
+      t.setAttribute('aria-checked', state.showAll ? 'true' : 'false');
+    }
+    var g = el('envParamsSystemGroup');
+    if (g) g.style.display = state.showAll ? '' : 'none';
+  }
 
   function setStatus(text, isErr) {
     var s = el('envParamsStatus');
@@ -62,19 +82,31 @@
     params.forEach(function (p) { listEl.appendChild(inputFor(p)); });
   }
 
+  function renderStatus() {
+    if (!state.loaded) return;
+    var users = state.params.filter(function (p) { return p.group !== 'system'; }).length;
+    var systems = state.params.length - users;
+    var txt = '共 ' + state.params.length + ' 项 · 当前显示终端用户 ' + users + ' 项';
+    if (state.showAll) txt += ' + 系统与调试 ' + systems + ' 项';
+    else if (systems) txt += '（已隐藏系统与调试 ' + systems + ' 项，打开「显示全部参数」查看）';
+    setStatus(txt, false);
+  }
+
   function applyFilter() {
     var q = (el('inpEnvParamsSearch') && el('inpEnvParamsSearch').value || '').trim().toLowerCase();
     var rows = document.querySelectorAll('#envParamsBody .env-param-row');
     var visible = 0;
     rows.forEach(function (row) {
-      var hit = !q || row.dataset.search.indexOf(q) >= 0;
+      var inSystemGroup = !!row.closest('#envParamsSystemGroup');
+      var groupHidden = inSystemGroup && !state.showAll;
+      var hit = !groupHidden && (!q || row.dataset.search.indexOf(q) >= 0);
       row.style.display = hit ? '' : 'none';
       if (hit) visible++;
     });
     if (q && state.loaded) {
       setStatus(visible ? '匹配 ' + visible + ' 项' : '没有匹配的参数', false);
     } else if (state.loaded) {
-      setStatus('', false);
+      renderStatus();
     }
   }
 
@@ -103,6 +135,7 @@
       render(el('envParamsUserList'), users);
       render(el('envParamsSystemList'), systems);
       state.loaded = true;
+      syncShowAll();
       if (body) body.style.display = '';
       if (actions) actions.hidden = false;
       if (!params.length) {
@@ -110,7 +143,7 @@
       } else {
         body.style.display = '';
         actions.hidden = false;
-        setStatus('共 ' + params.length + ' 项（终端用户 ' + users.length + ' · 系统与调试 ' + systems.length + '）', false);
+        renderStatus();
         applyFilter();
       }
     } catch (e) {
@@ -159,9 +192,24 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     if (!el('fieldsetEnvParams')) return;
+    state.showAll = readShowAll();
+    syncShowAll();
     load();
     var search = el('inpEnvParamsSearch');
     if (search) search.addEventListener('input', applyFilter);
+    var showAllBtn = el('btnEnvParamsShowAll');
+    if (showAllBtn) {
+      var flipShowAll = function () {
+        state.showAll = !state.showAll;
+        writeShowAll(state.showAll);
+        syncShowAll();
+        applyFilter();
+      };
+      showAllBtn.addEventListener('click', flipShowAll);
+      showAllBtn.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); flipShowAll(); }
+      });
+    }
     var reloadBtn = el('btnEnvParamsReload');
     if (reloadBtn) reloadBtn.addEventListener('click', load);
     var saveBtn = el('btnEnvParamsSave');

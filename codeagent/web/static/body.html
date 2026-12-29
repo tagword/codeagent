@@ -726,14 +726,18 @@
 
         <fieldset class="section" id="fieldsetEnvParams">
           <div class="section__header">
-            <h3 class="section__title">全部参数（终端用户 / 系统与调试）</h3>
+            <h3 class="section__title">环境变量参数</h3>
             <div class="row-actions" style="display:flex;gap:var(--sp-2);margin:0;align-items:center;">
+              <span class="env-showall" id="btnEnvParamsShowAll" role="button" tabindex="0" title="打开后显示系统与调试参数（路径、协议细节、内部调试开关）">
+                <span class="toggle-switch off" id="chkEnvParamsShowAll" role="switch" aria-checked="false"></span>
+                <span>显示全部参数</span>
+              </span>
               <input type="search" id="inpEnvParamsSearch" class="form-input-sm" placeholder="搜索参数名 / 说明…" style="max-width:220px;"/>
               <button type="button" class="btn btn--ghost btn--sm" id="btnEnvParamsReload">重新加载</button>
             </div>
           </div>
           <p class="section__desc">
-            后台所有环境变量参数（<code>config/env</code>）。<strong>终端用户参数</strong>为日常体验相关，改完保存即生效；<strong>系统与调试参数</strong>为路径、协议细节和内部调试开关，一般无需改动，改错可能导致功能异常。留空＝使用默认值。
+            环境变量参数（<code>config/env</code>）。默认只显示<strong>终端用户参数</strong>（日常体验相关，改完保存即生效）；需要调<strong>系统与调试参数</strong>（路径、协议细节、内部调试开关，改错可能导致功能异常）时打开右上角「显示全部参数」。留空＝使用默认值。
           </p>
           <div id="envParamsStatus" class="status-line">加载中…</div>
           <div id="envParamsBody" style="display:none;">
@@ -742,11 +746,11 @@
               <p class="env-params-group__desc" id="envParamsUserDesc"></p>
               <div id="envParamsUserList"></div>
             </div>
-            <details class="env-params-group" id="envParamsSystemGroup">
-              <summary class="env-params-group__title">系统与调试参数（点击展开）</summary>
+            <div class="env-params-group" id="envParamsSystemGroup" style="display:none;">
+              <h4 class="env-params-group__title">系统与调试参数</h4>
               <p class="env-params-group__desc" id="envParamsSystemDesc"></p>
               <div id="envParamsSystemList"></div>
-            </details>
+            </div>
           </div>
           <div class="row-actions" style="margin-top:var(--sp-4);" id="envParamsActions" hidden>
             <button type="button" class="btn btn--primary btn--sm" id="btnEnvParamsSave">保存全部参数</button>

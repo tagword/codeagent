@@ -2,6 +2,14 @@
 
 ### 新增
 
+- **环境变量参数面板默认只显示终端用户参数，新增「显示全部参数」开关**
+  - 配置页「环境变量参数」区块右上角新增开关（`#btnEnvParamsShowAll` / `#chkEnvParamsShowAll`）：默认关闭，只显示 35 项终端用户参数；
+    打开后才显示 101 项系统与调试参数（路径、协议细节、内部调试开关）
+  - 开关状态记 `localStorage`（`ca.envParams.showAll`），刷新后保持；状态栏文案随开关切换（隐藏时提示已隐藏项数）
+  - 搜索框搜索时同样跳过隐藏组，避免「搜到了却看不见」
+  - 系统组由默认折叠的 `<details>` 改为普通容器 `#envParamsSystemGroup`（默认 `display:none`）
+  - 测试：`tests/test_env_params.py` 新增 `test_system_params_hidden_behind_showall_toggle`；Playwright E2E 验证默认隐藏 / 开关显示 / 刷新保持 / 无 console error
+
 - **配置页补齐声纹锁参数：声纹引擎（火山 / 本地 / 自动）+ 判定阈值**
   - 之前这两项只能手改 env 文件（`CODEAGENT_VOICEPRINT_PROVIDER` / `CODEAGENT_VOICEPRINT_THRESHOLD`），配置页看不到也改不了
   - `codeagent/core/env.py` 新增两个 key；`_env_chat_specs()` 加入两项（`GET/POST /api/ui/env/chat` 可读写，保存即生效）
