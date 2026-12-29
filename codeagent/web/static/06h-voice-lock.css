@@ -11,3 +11,13 @@
   line-height: 1.45;
   word-break: break-word;
 }
+
+/* 配置页「语音」fieldset 里的同款行（缩进到复选框文字下，与上方 checkbox-row 对齐） */
+#fieldsetVoice .voice-settings-row {
+  margin: 0 0 var(--sp-3);
+  padding-left: 22px;
+}
+#fieldsetVoice .voice-settings-row .compose__field-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}

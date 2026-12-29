@@ -333,6 +333,12 @@ function voicePlaceholder(isTouch) {
     busy = true;
     setPanel('transcribing', '识别中…');
     setMicState('transcribing');
+    var recP = null;
+    try {
+      if (window.__voiceRecord && typeof window.__voiceRecord.save === 'function') {
+        recP = window.__voiceRecord.save(audioBase64, VOICE_TARGET_RATE);
+      }
+    } catch (_) { recP = null; }
     try {
       var resp = await fetch('/api/audio/transcribe', {
         method: 'POST',
@@ -353,6 +359,11 @@ function voicePlaceholder(isTouch) {
         systemMsg('info', '没识别到语音内容');
         return;
       }
+      try {
+        if (recP && typeof recP.then === 'function' && window.__voiceRecord) {
+          recP.then(function (id) { if (id) window.__voiceRecord.attachText(id, text); });
+        }
+      } catch (_) {}
       if (document.activeElement !== msg) {
         // 未聚焦时 caret 可能停在旧位置，先移到末尾再插入
         try { msg.selectionStart = msg.selectionEnd = (msg.value || '').length; } catch (_) {}

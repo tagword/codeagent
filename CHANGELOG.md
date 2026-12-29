@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.17 (2026-12-29)
+
+### 新增
+
+- **用户说话录音本地保存（WebUI，默认关闭）**
+  - 配置页「语音」fieldset 新增复选框「保存我的说话录音」`#voiceRecordChk`（状态记 `localStorage oa_save_voice_audio`）
+  - 全双工 / 长按语音输入识别时顺带上报音频：`POST /api/audio/record` 落盘 `~/.codeagent/recordings/YYYY-MM-DD/HHMMSS-mmm.wav`（目录可用 `CODEAGENT_VOICE_RECORD_DIR` 覆盖），
+    识别出文本后 `POST /api/audio/record-text` 补写同名 `.txt` sidecar；`GET /api/audio/record` 返回目录与今日段数
+  - 新模块：`codeagent/core/voice_recording.py`、`codeagent/server/audio_record_api.py`、`codeagent/web/static/06i-voice-record.js`、`01g-tts-voice-link.js`（朗读面板「去语音设置」跳转）
+  - 测试：`tests/test_voice_recording.py`（6 项）+ `tests/test_voice_record.js`
+
 ### 新增
 
 - **「环境变量参数（全量）」模块默认对终端用户隐藏，由 `config/env` 里的 `CODEAGENT_ENV_PARAMS_SHOW_ALL` 控制**
