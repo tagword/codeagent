@@ -274,19 +274,10 @@
                       <input type="checkbox" id="ttsAutoSpeakChk"/>
                       <span>打字回复自动朗读（默认关；全双工自带播报）</span>
                     </label>
-                    <label class="checkbox-row compose__field--wide" title="显示输入框 dock 上的「语音对话」按钮（全双工免手连续对话）">
-                      <input type="checkbox" id="duplexEnabledChk"/>
-                      <span>启用全双工语音对话（显示「语音对话」按钮）</span>
-                    </label>
-                    <label class="checkbox-row compose__field--wide" title="声纹锁：全双工语音先做本地声纹校验，不是你的声音直接忽略（需先录制声纹）">
-                      <input type="checkbox" id="voiceLockChk" disabled/>
-                      <span>声纹锁（全双工只响应我的声音）</span>
-                    </label>
-                    <div class="compose__field--wide voice-lock-row">
-                      <button type="button" class="btn btn--ghost btn--sm" id="voiceLockEnrollBtn" disabled>录制我的声纹（6 秒）</button>
-                      <button type="button" class="btn btn--ghost btn--sm" id="voiceLockClearBtn" hidden>清除声纹</button>
-                      <span class="compose__field-hint" id="voiceLockHint">声纹加载中…</span>
-                    </div>
+                    <p class="compose__field-hint compose__field--wide" id="composeTtsVoiceLinkRow">
+                      声纹锁 / 全双工 / 录音保存 →
+                      <a href="#fieldsetVoice" id="composeTtsVoiceSettingsLink">去语音设置</a>
+                    </p>
                     <p class="compose__field-hint compose__field--wide" id="ttsVoiceHint">
                       Token Plan Key 可聊天；MiniMax 朗读需在配置页填写「开放平台按量 API Key」。
                     </p>
@@ -497,7 +488,7 @@
             </div>
             <!-- 声纹锁（全双工只听主人声音） -->
             <p style="font-size:12px;color:var(--text-muted);margin:var(--sp-2) 0;">
-              语音声纹锁（录制声纹 / 开关在输入框上方的「朗读」面板里）
+              语音声纹锁（录制声纹 / 开关在下方「语音」设置里）
             </p>
             <div class="form-row sub-row">
               <label class="form-label" for="selVoiceprintProvider">声纹引擎</label>
@@ -578,6 +569,35 @@
           </div>
           <div id="configPathsDisplay" style="margin-bottom:var(--sp-3);"></div>
           <div id="allowlistConfig"></div>
+        </fieldset>
+
+        <fieldset class="section" id="fieldsetVoice">
+          <div class="section__header">
+            <h3 class="section__title">语音</h3>
+          </div>
+          <p class="section__desc">
+            全双工语音对话、声纹锁与说话录音保存。朗读音色 / 朗读模型仍在聊天页「朗读」面板里选择。
+          </p>
+          <label class="checkbox-row" title="显示输入框 dock 上的「语音对话」按钮（全双工免手连续对话）">
+            <input type="checkbox" id="duplexEnabledChk"/>
+            <span>启用全双工语音对话（显示「语音对话」按钮）</span>
+          </label>
+          <label class="checkbox-row" title="声纹锁：全双工语音先做声纹校验，不是你的声音直接忽略（需先录制声纹）">
+            <input type="checkbox" id="voiceLockChk" disabled/>
+            <span>声纹锁（全双工只响应我的声音）</span>
+          </label>
+          <div class="voice-lock-row voice-settings-row">
+            <button type="button" class="btn btn--ghost btn--sm" id="voiceLockEnrollBtn" disabled>录制我的声纹（6 秒）</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="voiceLockClearBtn" hidden>清除声纹</button>
+            <span class="compose__field-hint" id="voiceLockHint">声纹加载中…</span>
+          </div>
+          <label class="checkbox-row" title="把你对我说话的录音保存到服务器本地（~/.codeagent/recordings/日期/）">
+            <input type="checkbox" id="voiceRecordChk"/>
+            <span>保存我的说话录音到本地</span>
+          </label>
+          <div class="voice-lock-row voice-settings-row">
+            <span class="compose__field-hint" id="voiceRecordHint">录音保存：关闭</span>
+          </div>
         </fieldset>
 
         <fieldset class="section" id="fieldsetGitRemote">
@@ -702,6 +722,36 @@
             </div>
             </div><!-- /gitProxyForm -->
           </div>
+        </fieldset>
+
+        <fieldset class="section" id="fieldsetEnvParams">
+          <div class="section__header">
+            <h3 class="section__title">全部参数（终端用户 / 系统与调试）</h3>
+            <div class="row-actions" style="display:flex;gap:var(--sp-2);margin:0;align-items:center;">
+              <input type="search" id="inpEnvParamsSearch" class="form-input-sm" placeholder="搜索参数名 / 说明…" style="max-width:220px;"/>
+              <button type="button" class="btn btn--ghost btn--sm" id="btnEnvParamsReload">重新加载</button>
+            </div>
+          </div>
+          <p class="section__desc">
+            后台所有环境变量参数（<code>config/env</code>）。<strong>终端用户参数</strong>为日常体验相关，改完保存即生效；<strong>系统与调试参数</strong>为路径、协议细节和内部调试开关，一般无需改动，改错可能导致功能异常。留空＝使用默认值。
+          </p>
+          <div id="envParamsStatus" class="status-line">加载中…</div>
+          <div id="envParamsBody" style="display:none;">
+            <div class="env-params-group" id="envParamsUserGroup">
+              <h4 class="env-params-group__title">终端用户参数</h4>
+              <p class="env-params-group__desc" id="envParamsUserDesc"></p>
+              <div id="envParamsUserList"></div>
+            </div>
+            <details class="env-params-group" id="envParamsSystemGroup">
+              <summary class="env-params-group__title">系统与调试参数（点击展开）</summary>
+              <p class="env-params-group__desc" id="envParamsSystemDesc"></p>
+              <div id="envParamsSystemList"></div>
+            </details>
+          </div>
+          <div class="row-actions" style="margin-top:var(--sp-4);" id="envParamsActions" hidden>
+            <button type="button" class="btn btn--primary btn--sm" id="btnEnvParamsSave">保存全部参数</button>
+          </div>
+          <div id="envParamsSaveStatus" class="status-line"></div>
         </fieldset>
       </div>
     </section>

@@ -308,11 +308,86 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
 
 
 
+    async def api_env_params_get(_: Request) -> JSONResponse:
+        """GET /api/ui/env/params — 注册表驱动的全部环境变量参数（secret 掩码）。"""
+        from codeagent.core.env_params import GROUPS, PARAMS, params_payload
+        from codeagent.server.webui_api_helpers import _env_view_from_specs
+
+        specs = [((p.key,), p.default) for p in PARAMS]
+        values = _env_view_from_specs(project_root, specs)
+        return JSONResponse({"params": params_payload(values), "groups": GROUPS})
+
+    async def api_env_params_post(request: Request) -> JSONResponse:
+        """POST /api/ui/env/params — 批量保存（只接受注册表里的 key）。"""
+        from codeagent.core.env_params import MASK, PARAMS_BY_KEY, coerce_value
+        from codeagent.server.webui_api_helpers import _write_env_file_merge
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"detail": "invalid json"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"detail": "body must be an object"}, status_code=400)
+        # 兼容 {key: value} 与 {"values": {key: value}} 两种写法
+        raw = body.get("values") if isinstance(body.get("values"), dict) else body
+
+        updates: dict[str, str] = {}
+        unknown: list[str] = []
+        for key, val in raw.items():
+            param = PARAMS_BY_KEY.get(key)
+            if param is None:
+                unknown.append(str(key))
+                continue
+            if param.type == "secret" and val == MASK:
+                continue  # 掩码占位符：保持原值，不覆盖
+            try:
+                updates[param.key] = coerce_value(param, val)
+            except ValueError as e:
+                return JSONResponse({"detail": str(e)}, status_code=400)
+        if not updates:
+            if unknown:
+                return JSONResponse({"detail": "no known keys"}, status_code=400)
+            return JSONResponse({"ok": True, "hint": "没有需要保存的改动", "updated": []})
+
+        _write_env_file_merge(project_root / "config" / ENV_FILENAME, updates)
+        for k, v in updates.items():
+            if v:
+                os.environ[k] = v
+            else:
+                # 空值 = 取消设置，避免下游 int('') 崩溃
+                os.environ.pop(k, None)
+        from codeagent.core.seed_bridge import bridge_codeagent_env_to_seed
+
+        bridge_codeagent_env_to_seed()
+        # bridge 只在 SEED_* 未定义时复制；显式保存时强制同步
+        for k, v in updates.items():
+            if not k.startswith("CODEAGENT_"):
+                continue
+            sk = "SEED_" + k[len("CODEAGENT_") :]
+            if v:
+                os.environ[sk] = v
+            else:
+                os.environ.pop(sk, None)
+        if any(k.startswith("SEED_MCP_") for k in updates):
+            from codeagent.tools.agent_tools import reset_agent_tools_cache
+            from seed.integrations.mcp_client import reset_mcp_manager
+
+            reset_mcp_manager()
+            reset_agent_tools_cache()
+
+        restart_keys = sorted(k for k in updates if PARAMS_BY_KEY[k].restart)
+        hint = f"已保存 {len(updates)} 项到 config/env。"
+        if restart_keys:
+            hint += " 需重启服务才完全生效：" + "、".join(restart_keys)
+        return JSONResponse({"ok": True, "hint": hint, "updated": sorted(updates)})
+
     return [
         Route("/env/chat", api_env_chat_get, methods=["GET"]),
         Route("/env/chat", api_env_chat_post, methods=["POST"]),
         Route("/env/mcp", api_env_mcp_get, methods=["GET"]),
         Route("/env/mcp", api_env_mcp_post, methods=["POST"]),
+        Route("/env/params", api_env_params_get, methods=["GET"]),
+        Route("/env/params", api_env_params_post, methods=["POST"]),
         Route("/tts/options", api_tts_options, methods=["GET"]),
         Route("/projection-audit", api_projection_audit_get, methods=["GET"]),
         Route("/projection-audit", api_projection_audit_post, methods=["POST"]),

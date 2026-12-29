@@ -1,0 +1,170 @@
+/* 01h-env-params.js — 配置页「全部参数」区块。
+ * 数据来自 GET /api/ui/env/params（注册表 codeagent/core/env_params.py 驱动），
+ * 分为「终端用户参数」(group=user) 与「系统与调试参数」(group=system，默认折叠)。
+ * 只提交改动过的字段；secret 返回 MASK，未改动时原样回传会被后端忽略。 */
+(function initEnvParams() {
+  var MASK = '******';
+  var state = { params: [], originals: {}, loaded: false };
+
+  function el(id) { return document.getElementById(id); }
+
+  function setStatus(text, isErr) {
+    var s = el('envParamsStatus');
+    if (!s) return;
+    s.textContent = text || '';
+    s.classList.toggle('is-err', !!isErr);
+  }
+
+  function inputFor(p) {
+    var wrap = document.createElement('div');
+    wrap.className = 'env-param-row';
+    wrap.dataset.key = p.key;
+    wrap.dataset.search = (p.key + ' ' + (p.label || '') + ' ' + (p.desc || '')).toLowerCase();
+
+    var label = document.createElement('label');
+    label.className = 'form-label env-param-row__label';
+    label.htmlFor = 'envParam_' + p.key;
+    label.textContent = p.label || p.key;
+    label.title = p.key;
+    wrap.appendChild(label);
+
+    var ctrl;
+    if (p.type === 'bool') {
+      ctrl = document.createElement('input');
+      ctrl.type = 'checkbox';
+      ctrl.checked = String(p.value) === '1';
+      ctrl.className = 'env-param-row__check';
+    } else {
+      ctrl = document.createElement('input');
+      ctrl.type = p.type === 'int' ? 'number' : (p.type === 'secret' ? 'password' : 'text');
+      if (p.type === 'int') ctrl.step = '1';
+      ctrl.value = p.value == null ? '' : String(p.value);
+      ctrl.className = 'form-input-sm env-param-row__input';
+      ctrl.placeholder = p.default ? '默认 ' + p.default : '默认空';
+    }
+    ctrl.id = 'envParam_' + p.key;
+    ctrl.dataset.key = p.key;
+    ctrl.dataset.type = p.type;
+    wrap.appendChild(ctrl);
+
+    var hint = document.createElement('span');
+    hint.className = 'env-param-row__hint';
+    var meta = [p.key];
+    if (p.default) meta.push('默认：' + p.default);
+    if (p.restart) meta.push('需重启');
+    hint.textContent = meta.join(' · ') + (p.desc ? ' — ' + p.desc : '');
+    wrap.appendChild(hint);
+    return wrap;
+  }
+
+  function render(listEl, params) {
+    listEl.innerHTML = '';
+    params.forEach(function (p) { listEl.appendChild(inputFor(p)); });
+  }
+
+  function applyFilter() {
+    var q = (el('inpEnvParamsSearch') && el('inpEnvParamsSearch').value || '').trim().toLowerCase();
+    var rows = document.querySelectorAll('#envParamsBody .env-param-row');
+    var visible = 0;
+    rows.forEach(function (row) {
+      var hit = !q || row.dataset.search.indexOf(q) >= 0;
+      row.style.display = hit ? '' : 'none';
+      if (hit) visible++;
+    });
+    if (q && state.loaded) {
+      setStatus(visible ? '匹配 ' + visible + ' 项' : '没有匹配的参数', false);
+    } else if (state.loaded) {
+      setStatus('', false);
+    }
+  }
+
+  function currentValue(ctrl) {
+    return ctrl.type === 'checkbox' ? (ctrl.checked ? '1' : '0') : String(ctrl.value == null ? '' : ctrl.value);
+  }
+
+  async function load() {
+    setStatus('加载中…', false);
+    var body = el('envParamsBody');
+    var actions = el('envParamsActions');
+    try {
+      var r = await fetch('/api/ui/env/params');
+      if (!r.ok) throw new Error(r.statusText || ('HTTP ' + r.status));
+      var j = await r.json();
+      var params = Array.isArray(j.params) ? j.params : [];
+      state.params = params;
+      state.originals = {};
+      params.forEach(function (p) { state.originals[p.key] = p.value == null ? '' : String(p.value); });
+      var users = params.filter(function (p) { return p.group !== 'system'; });
+      var systems = params.filter(function (p) { return p.group === 'system'; });
+      var groups = {};
+      (j.groups || []).forEach(function (g) { groups[g.id] = g; });
+      if (el('envParamsUserDesc')) el('envParamsUserDesc').textContent = (groups.user && groups.user.desc) || '';
+      if (el('envParamsSystemDesc')) el('envParamsSystemDesc').textContent = (groups.system && groups.system.desc) || '';
+      render(el('envParamsUserList'), users);
+      render(el('envParamsSystemList'), systems);
+      state.loaded = true;
+      if (body) body.style.display = '';
+      if (actions) actions.hidden = false;
+      if (!params.length) {
+        setStatus('参数注册表为空（codeagent/core/env_params.py 未定义任何参数）', true);
+      } else {
+        body.style.display = '';
+        actions.hidden = false;
+        setStatus('共 ' + params.length + ' 项（终端用户 ' + users.length + ' · 系统与调试 ' + systems.length + '）', false);
+        applyFilter();
+      }
+    } catch (e) {
+      state.loaded = false;
+      if (body) body.style.display = 'none';
+      if (actions) actions.hidden = true;
+      setStatus('加载失败：' + String(e) + '（点「重新加载」重试）', true);
+    }
+  }
+
+  async function save() {
+    var status = el('envParamsSaveStatus');
+    if (status) { status.textContent = '保存中…'; status.classList.remove('is-err'); }
+    var payload = {};
+    var count = 0;
+    document.querySelectorAll('#envParamsBody input[data-key]').forEach(function (ctrl) {
+      var key = ctrl.dataset.key;
+      var val = currentValue(ctrl);
+      if (val === state.originals[key]) return;
+      if (ctrl.dataset.type === 'secret' && val === MASK) return;
+      payload[key] = val;
+      count++;
+    });
+    if (!count) {
+      if (status) status.textContent = '没有改动';
+      return;
+    }
+    try {
+      var r = await fetch('/api/ui/env/params', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: payload }),
+      });
+      var j = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(j.detail || r.statusText);
+      if (status) status.textContent = j.hint || ('已保存 ' + count + ' 项');
+      if (status) status.classList.remove('is-err');
+      await load();
+    } catch (e) {
+      if (status) {
+        status.classList.add('is-err');
+        status.textContent = '保存失败：' + String(e);
+      }
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!el('fieldsetEnvParams')) return;
+    load();
+    var search = el('inpEnvParamsSearch');
+    if (search) search.addEventListener('input', applyFilter);
+    var reloadBtn = el('btnEnvParamsReload');
+    if (reloadBtn) reloadBtn.addEventListener('click', load);
+    var saveBtn = el('btnEnvParamsSave');
+    if (saveBtn) saveBtn.addEventListener('click', save);
+  });
+})();

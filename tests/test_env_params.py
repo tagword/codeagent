@@ -1,0 +1,81 @@
+"""配置页「全部参数」注册表与 API 路由单元测试。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from codeagent.core.env_params import (
+    GROUPS,
+    MASK,
+    PARAMS,
+    PARAMS_BY_KEY,
+    coerce_value,
+    mask_value,
+    params_payload,
+)
+
+
+def test_registry_unique_keys():
+    keys = [p.key for p in PARAMS]
+    assert len(keys) == len(set(keys))
+
+
+def test_registry_groups_valid():
+    gids = {g["id"] for g in GROUPS}
+    assert gids == {"user", "system"}
+    assert {p.group for p in PARAMS} <= gids
+    # 两组都要有参数
+    assert any(p.group == "user" for p in PARAMS)
+    assert any(p.group == "system" for p in PARAMS)
+
+
+def test_registry_nonempty_fields():
+    for p in PARAMS:
+        assert p.label and p.desc and p.key
+
+
+def test_mask_value_secret():
+    sec = next(p for p in PARAMS if p.type == "secret")
+    assert mask_value(sec, "sk-123") == MASK
+    assert mask_value(sec, "") == ""
+    plain = next(p for p in PARAMS if p.type == "str")
+    assert mask_value(plain, "abc") == "abc"
+
+
+def test_params_payload_shape():
+    out = params_payload({})
+    assert len(out) == len(PARAMS)
+    row = out[0]
+    for k in ("key", "group", "label", "desc", "default", "type", "restart", "value"):
+        assert k in row
+    sec_rows = [r for r in out if r["type"] == "secret"]
+    assert all(r["value"] in ("", MASK) for r in sec_rows)
+
+
+def test_coerce_value():
+    b = PARAMS_BY_KEY["CODEAGENT_CHAT_AUTO_CONTINUE_ON_LIMIT"]
+    assert coerce_value(b, "true") == "1"
+    assert coerce_value(b, "0") == "0"
+    assert coerce_value(b, "") == "0"
+    i = PARAMS_BY_KEY["CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT"]
+    assert coerce_value(i, " 20 ") == "20"
+    assert coerce_value(i, "") == ""
+    try:
+        coerce_value(i, "abc")
+        raise AssertionError("should raise")
+    except ValueError:
+        pass
+
+
+def test_routes_registered():
+    from codeagent.server.webui_handlers_envllm import build_envllm_routes
+
+    routes = build_envllm_routes(Path("/tmp"))
+    paths = {r.path for r in routes}
+    assert "/env/params" in paths
+
+
+def test_frontend_fieldset_present():
+    body = (Path(__file__).resolve().parents[1] / "codeagent/web/static/body.html").read_text(encoding="utf-8")
+    assert 'id="fieldsetEnvParams"' in body
+    js = (Path(__file__).resolve().parents[1] / "codeagent/web/static/01h-env-params.js").read_text(encoding="utf-8")
+    assert "/api/ui/env/params" in js
