@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.19 (2026-12-29)
+
+### 依赖（避开 seed-kernel 1.0.25 的 bash 丢失回归）
+
+- `seed-kernel>=1.0.26`（原 `>=1.0.25`）：1.0.25 的 agent_tools 分层改动会让**没有
+  tools.json / 只有 acquired.allow 的 agent 丢失 bash、file_write、file_edit 等能力工具**；
+  1.0.26 把「能力工具」与「写/副作用工具」拆表修复，无 tools.json 时能力工具仍进 innate
+- `seed-toolbox[code]>=1.0.12`（原 `>=1.0.10`）：同步把 seed-kernel 下限提到 1.0.26
+- `seed-model-providers>=1.0.5`（不变）
+
 ## 1.2.18 (2026-12-29)
 
 ### 依赖（补上依赖库版本下限）
