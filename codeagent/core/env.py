@@ -53,7 +53,12 @@ VOICE_DUPLEX_ENABLED = "CODEAGENT_VOICE_DUPLEX_ENABLED"
 
 # 声纹锁（全双工只听主人声音；voiceprint_service.py 读取）
 VOICEPRINT_PROVIDER = "CODEAGENT_VOICEPRINT_PROVIDER"
+# 用户说话录音本地保存目录（voice_recording.py 读取；默认 ~/.codeagent/recordings）
+VOICE_RECORD_DIR = "CODEAGENT_VOICE_RECORD_DIR"
 VOICEPRINT_THRESHOLD = "CODEAGENT_VOICEPRINT_THRESHOLD"
+
+# 配置页「环境变量参数（全量）」模块总开关：未设置=整个模块对终端用户隐藏
+ENV_PARAMS_SHOW_ALL = "CODEAGENT_ENV_PARAMS_SHOW_ALL"
 
 
 def pick_default(default: str, key: str) -> str:

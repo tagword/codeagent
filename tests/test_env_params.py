@@ -100,3 +100,59 @@ def test_system_params_hidden_behind_showall_toggle():
     assert "btnEnvParamsShowAll" in js
     # 样式
     assert ".env-showall" in css
+
+
+def _call_params_get(root: Path):
+    import asyncio
+
+    from codeagent.server.webui_handlers_envllm import build_envllm_routes
+
+    route = next(
+        r for r in build_envllm_routes(root)
+        if r.path == "/env/params" and "GET" in (r.methods or set())
+    )
+    return asyncio.run(route.endpoint(None))
+
+
+def test_env_params_module_hidden_by_default(tmp_path, monkeypatch):
+    """未在 config/env 设置 CODEAGENT_ENV_PARAMS_SHOW_ALL → 整个模块 404（终端用户看不到）。"""
+    monkeypatch.delenv("CODEAGENT_ENV_PARAMS_SHOW_ALL", raising=False)
+    root = tmp_path / "proj"
+    (root / "config").mkdir(parents=True)
+    resp = _call_params_get(root)
+    assert resp.status_code == 404
+    assert "CODEAGENT_ENV_PARAMS_SHOW_ALL" not in resp.body.decode("utf-8")
+
+
+def test_env_params_module_enabled_by_env_file(tmp_path, monkeypatch):
+    """config/env 里 CODEAGENT_ENV_PARAMS_SHOW_ALL=1 → 模块开放。"""
+    monkeypatch.delenv("CODEAGENT_ENV_PARAMS_SHOW_ALL", raising=False)
+    root = tmp_path / "proj"
+    (root / "config").mkdir(parents=True)
+    (root / "config" / "env").write_text("CODEAGENT_ENV_PARAMS_SHOW_ALL=1\n", encoding="utf-8")
+    resp = _call_params_get(root)
+    assert resp.status_code == 200
+    import json
+    data = json.loads(resp.body.decode("utf-8"))
+    keys = {p["key"] for p in data["params"]}
+    assert "CODEAGENT_ENV_PARAMS_SHOW_ALL" in keys
+
+
+def test_env_params_module_gate_helper():
+    from codeagent.core.env_params import env_params_module_enabled
+
+    assert env_params_module_enabled(None) is False
+    assert env_params_module_enabled("") is False
+    assert env_params_module_enabled("0") is False
+    for v in ("1", "true", "YES", " on "):
+        assert env_params_module_enabled(v) is True
+
+
+def test_frontend_env_params_hidden_until_api_allows():
+    root = Path(__file__).resolve().parents[1]
+    body = (root / "codeagent/web/static/body.html").read_text(encoding="utf-8")
+    js = (root / "codeagent/web/static/01h-env-params.js").read_text(encoding="utf-8")
+    assert 'id="fieldsetEnvParams" hidden' in body
+    assert "function hideModule()" in js
+    assert "r.status === 404" in js
+    assert "fs.hidden = false" in js

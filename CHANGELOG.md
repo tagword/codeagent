@@ -2,6 +2,14 @@
 
 ### 新增
 
+- **「环境变量参数（全量）」模块默认对终端用户隐藏，由 `config/env` 里的 `CODEAGENT_ENV_PARAMS_SHOW_ALL` 控制**
+  - 未设置 / 为 0：配置页不渲染该模块（`<fieldset id="fieldsetEnvParams" hidden>`），`GET/POST /api/ui/env/params` 返回 404（不暴露模块存在）
+  - 设为 `1`（`~/.codeagent/config/env`）：模块开放，前端拿到 200 后显示
+  - 新增注册表常量 `CODEAGENT_ENV_PARAMS_SHOW_ALL`（system 组）+ `env_params_module_enabled()` 判定 helper
+  - 可见时仍默认只显示 35 项终端用户参数，右上角「显示全部参数」开关打开后才显示系统与调试参数
+  - 测试：`tests/test_env_params.py` 新增默认 404 / env 文件开启 200 / helper 真假值 / 前端静态契约 4 项；Playwright 拦截 404 验证模块保持隐藏
+### 新增
+
 - **环境变量参数面板默认只显示终端用户参数，新增「显示全部参数」开关**
   - 配置页「环境变量参数」区块右上角新增开关（`#btnEnvParamsShowAll` / `#chkEnvParamsShowAll`）：默认关闭，只显示 35 项终端用户参数；
     打开后才显示 101 项系统与调试参数（路径、协议细节、内部调试开关）

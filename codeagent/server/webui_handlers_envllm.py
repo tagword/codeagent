@@ -308,11 +308,25 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
 
 
 
+    def _env_params_module_enabled() -> bool:
+        """整个「环境变量参数」模块是否可见：读 config/env（os.environ 优先）里的总开关，默认隐藏。"""
+        from codeagent.core.env_params import ENV_PARAMS_SHOW_ALL, env_params_module_enabled
+        from codeagent.server.webui_api_helpers import _env_view_from_specs
+
+        vals = _env_view_from_specs(project_root, [((ENV_PARAMS_SHOW_ALL,), "")])
+        return env_params_module_enabled(vals.get(ENV_PARAMS_SHOW_ALL, ""))
+
+    def _env_params_hidden_response() -> JSONResponse:
+        # 对终端用户不暴露该模块存在：返回 404
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
     async def api_env_params_get(_: Request) -> JSONResponse:
         """GET /api/ui/env/params — 注册表驱动的全部环境变量参数（secret 掩码）。"""
         from codeagent.core.env_params import GROUPS, PARAMS, params_payload
         from codeagent.server.webui_api_helpers import _env_view_from_specs
 
+        if not _env_params_module_enabled():
+            return _env_params_hidden_response()
         specs = [((p.key,), p.default) for p in PARAMS]
         values = _env_view_from_specs(project_root, specs)
         return JSONResponse({"params": params_payload(values), "groups": GROUPS})
@@ -322,6 +336,8 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
         from codeagent.core.env_params import MASK, PARAMS_BY_KEY, coerce_value
         from codeagent.server.webui_api_helpers import _write_env_file_merge
 
+        if not _env_params_module_enabled():
+            return _env_params_hidden_response()
         try:
             body = await request.json()
         except Exception:

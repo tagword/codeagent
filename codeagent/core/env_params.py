@@ -9,6 +9,8 @@
   - 新增/修改参数只改这里，不要在 handler / JS 里另写一份 key 清单
   - `type == "secret"` 的参数：GET 返回 `MASK`，POST 传 `MASK` 表示不覆盖
   - `group` 只有 user（终端用户常用）/ system（系统与调试，默认折叠）两组
+  - 整个模块的可见性由 `CODEAGENT_ENV_PARAMS_SHOW_ALL` 控制：未设置（默认）= 配置页不渲染、
+    `/api/ui/env/params` 返回 404，终端用户看不到；`CODEAGENT_ENV_PARAMS_SHOW_ALL=1` 才开放
 """
 
 from __future__ import annotations
@@ -62,6 +64,9 @@ def _s(key: str, label: str, desc: str, default: str = "",
 
 
 PARAMS: list[EnvParam] = [
+    # ───────── 模块总开关（system 组）─────────
+    _s("CODEAGENT_ENV_PARAMS_SHOW_ALL", "显示环境变量参数面板",
+       "1=显示配置页「环境变量参数」模块（含系统与调试参数开关）；留空/0=整个模块对终端用户隐藏。需在 config/env 里配置", "", "bool"),
     # ───────── A 组 · 终端用户参数（group=user）─────────
     _u("CODEAGENT_CHAT_MAX_TOOL_ROUNDS_DEFAULT", "每轮最大工具调用次数",
        "单轮对话里 Agent 最多连续调用工具的轮次", "16", "int"),
@@ -307,6 +312,14 @@ PARAMS: list[EnvParam] = [
 ]
 
 PARAMS_BY_KEY: dict[str, EnvParam] = {p.key: p for p in PARAMS}
+
+ENV_PARAMS_SHOW_ALL = "CODEAGENT_ENV_PARAMS_SHOW_ALL"
+_TRUTHY = ("1", "true", "yes", "on")
+
+
+def env_params_module_enabled(raw: str | None) -> bool:
+    """整个「环境变量参数」模块是否对终端用户可见（默认隐藏）。"""
+    return str(raw or "").strip().lower() in _TRUTHY
 
 
 def get_param(key: str) -> EnvParam | None:

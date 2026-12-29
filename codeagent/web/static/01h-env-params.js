@@ -1,7 +1,9 @@
 /* 01h-env-params.js — 配置页「全部参数」区块。
  * 数据来自 GET /api/ui/env/params（注册表 codeagent/core/env_params.py 驱动），
  * 分为「终端用户参数」(group=user) 与「系统与调试参数」(group=system)。
- * 默认只显示终端用户参数；打开右上角「显示全部参数」开关后才显示系统与调试参数（状态记 localStorage）。
+ * 整个模块默认隐藏：只有 config/env 里 CODEAGENT_ENV_PARAMS_SHOW_ALL=1 时后端才放行
+ * GET/POST /api/ui/env/params（否则 404），前端拿到 404 就保持 fieldset hidden 且不打扰用户。
+ * 可见时默认只显示终端用户参数；打开右上角「显示全部参数」开关后才显示系统与调试参数（状态记 localStorage）。
  * 只提交改动过的字段；secret 返回 MASK，未改动时原样回传会被后端忽略。 */
 (function initEnvParams() {
   var MASK = '******';
@@ -9,6 +11,11 @@
   var state = { params: [], originals: {}, loaded: false, showAll: false };
 
   function el(id) { return document.getElementById(id); }
+
+  function hideModule() {
+    var fs = el('fieldsetEnvParams');
+    if (fs) fs.hidden = true;
+  }
 
   function readShowAll() {
     try { return localStorage.getItem(SHOWALL_KEY) === '1'; } catch (_) { return false; }
@@ -120,7 +127,10 @@
     var actions = el('envParamsActions');
     try {
       var r = await fetch('/api/ui/env/params');
+      if (r.status === 404) { hideModule(); return; }  // 模块未开启：静默隐藏
       if (!r.ok) throw new Error(r.statusText || ('HTTP ' + r.status));
+      var fs = el('fieldsetEnvParams');
+      if (fs) fs.hidden = false;
       var j = await r.json();
       var params = Array.isArray(j.params) ? j.params : [];
       state.params = params;
@@ -177,6 +187,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ values: payload }),
       });
+      if (r.status === 404) { hideModule(); return; }
       var j = await r.json().catch(function () { return {}; });
       if (!r.ok) throw new Error(j.detail || r.statusText);
       if (status) status.textContent = j.hint || ('已保存 ' + count + ' 项');
