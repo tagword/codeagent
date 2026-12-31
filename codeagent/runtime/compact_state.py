@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
 _STATE_BLOCK_RE = re.compile(
@@ -31,22 +30,13 @@ AGENT_STATE_HINT = (
 
 
 def _read_agent_work_state(agent_id: str, project_id: str) -> str:
-    """Read ``<project_root>/.codeagent/<agent_id>/state.md`` (project 内该 agent 的工作状态)."""
-    root = ""
-    if project_id:
-        try:
-            from seed.core.proj_reg import resolve_project_path
-
-            root = resolve_project_path(agent_id, project_id) or ""
-        except Exception:
-            root = ""
+    """第二层：``<project_root>/.codeagent/<agent_id>/state.md``（路径公式见 seed.core.project_state）。"""
     try:
-        from codeagent.core.paths import read_state_file
+        from seed.core.project_state import read_agent_state
 
-        txt = read_state_file(agent_id, Path(root)) if root else read_state_file(agent_id)
+        return read_agent_state(agent_id, project_id) or ""
     except Exception:
         return ""
-    return (txt or "").strip()
 
 
 def inject_state_into_system(

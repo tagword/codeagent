@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.27 (2026-12-31)
+
+- compact 注入的项目内 agent 工作状态改走 `seed.core.project_state.read_agent_state`（路径公式单一来源）
+
 ## 1.2.26 (2026-12-31)
 
 - **compact 注入补回「项目内 agent 工作状态」这一层**：注入块同时含
