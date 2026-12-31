@@ -186,7 +186,7 @@ async def run_chat_turn(
             chat_sess = load_or_create_chat_session(session_id, agent_id, project_id or None)
             SESSIONS[mkey] = chat_sess
 
-        fresh_sys = get_cached_system_prompt(chat_sess, agent_id=agent_id)
+        fresh_sys = get_cached_system_prompt(chat_sess, agent_id=agent_id, project_id=project_id or "")
 
         if not chat_sess.messages:
             chat_sess.messages = [{"role": "system", "content": fresh_sys}]

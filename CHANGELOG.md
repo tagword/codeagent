@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.28 (2026-12-31)
+
+- **修复运行时提示里的路径基准用错根目录**（`$AGENT_STATE` / `$DOCS` / `$SCRIPTS` 等）
+  - `_codeagent_vars_dict` 此前固定用 `Path.cwd()`，在项目工作区 ≠ 进程 cwd 的会话里
+    显示的路径与 `state_write(scope="agent")` 实际写入位置不一致
+  - 改为 `_workspace_root(agent_id, project_id)`：项目 registry path 优先，否则 cwd
+    （与 state 工具同一来源 `seed.core.project_state.project_root`）
+  - rules 读取、`$WORKSPACE`、persona hash（缓存失效）同步按项目根目录
+  - `fresh_system_prompt` / `get_cached_system_prompt` 增加 `project_id`，三个调用点（chat_turn / llm_worker / cli）传入
+
 ## 1.2.27 (2026-12-31)
 
 - compact 注入的项目内 agent 工作状态改走 `seed.core.project_state.read_agent_state`（路径公式单一来源）

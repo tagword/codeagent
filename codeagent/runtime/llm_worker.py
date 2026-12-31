@@ -48,7 +48,7 @@ class LLMWorker:
         llm = llm_executor_from_resolved(resolve_preset(None))
 
         chat_sess = load_or_create_chat_session(sid, aid, self.project_id or None)
-        fresh_sys = get_cached_system_prompt(chat_sess, agent_id=aid)
+        fresh_sys = get_cached_system_prompt(chat_sess, agent_id=aid, project_id=self.project_id or "")
         if not chat_sess.messages:
             chat_sess.messages = [{"role": "system", "content": fresh_sys}]
         else:

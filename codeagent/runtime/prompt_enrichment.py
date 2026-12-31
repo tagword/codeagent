@@ -10,10 +10,25 @@ from seed.core.config_plane import build_system_prompt, project_root
 from seed.core.env_access import pick_nonempty
 
 
-def _compute_persona_hash(agent_id: str) -> str:
+def _workspace_root(agent_id: str, project_id: str = "") -> Path:
+    """会话的项目工作根目录：registry path 优先，否则 cwd。
+
+    与 state 工具（`state_write(scope="agent")`）同一来源，避免提示里的
+    ``$AGENT_STATE`` / ``$DOCS`` 等路径和工具实际写入位置不一致。
+    """
+    try:
+        from seed.core.project_state import project_root as _ws_root
+
+        return _ws_root(agent_id, project_id)
+    except Exception:
+        return Path.cwd().resolve()
+
+
+def _compute_persona_hash(agent_id: str, root: Path | None = None) -> str:
     """Hash of all persona files + memory.md + project rules that compose the system prompt.
 
-    Used to detect file changes mid-session so the cache is invalidated.
+    含项目工作根目录（路径基准表随项目变化）与该项目下的 rules.md，
+    用于检测会话中途的变化以刷新缓存。
     """
     import hashlib
 
@@ -23,6 +38,7 @@ def _compute_persona_hash(agent_id: str) -> str:
     aid = (agent_id or "").strip() or agent_id_default()
     persona_dir = agent_persona_dir(aid)
     h = hashlib.sha256()
+    h.update(str(root or Path.cwd().resolve()).encode("utf-8"))
     for fname in sorted(get_system_prompt_filenames()):
         p = persona_dir / fname
         if p.is_file():
@@ -34,10 +50,10 @@ def _compute_persona_hash(agent_id: str) -> str:
     # Also hash project-level rules files so edits invalidate the cache
     try:
         from codeagent.core.paths import read_agent_rules, read_global_rules
-        gr = read_global_rules()
+        gr = read_global_rules(root)
         if gr:
             h.update(gr.encode("utf-8"))
-        ar = read_agent_rules(aid)
+        ar = read_agent_rules(aid, root)
         if ar:
             h.update(ar.encode("utf-8"))
     except Exception:
@@ -46,7 +62,9 @@ def _compute_persona_hash(agent_id: str) -> str:
     return h.hexdigest()
 
 
-def get_cached_system_prompt(session, *, agent_id: str | None = None) -> str:
+def get_cached_system_prompt(
+    session, *, agent_id: str | None = None, project_id: str | None = None
+) -> str:
     """Return system prompt, building fresh only on first turn or if files changed.
 
     Caches the result in ``session.metadata["base_system"]`` with a hash
@@ -56,34 +74,34 @@ def get_cached_system_prompt(session, *, agent_id: str | None = None) -> str:
     if not isinstance(md, dict):
         md = {}
     aid = (agent_id or "").strip() or "default"
-    current_hash = _compute_persona_hash(aid)
+    pid = (project_id or "").strip() or str(md.get("project_id") or "").strip()
+    current_hash = _compute_persona_hash(aid, _workspace_root(aid, pid))
     cached = md.get("base_system", "")
     cached_hash = md.get("base_system_hash", "")
 
     if cached and cached_hash == current_hash:
         return cached
 
-    fresh = fresh_system_prompt(agent_id=aid)
+    fresh = fresh_system_prompt(agent_id=aid, project_id=pid)
     if isinstance(session.metadata, dict):
         session.metadata["base_system"] = fresh
         session.metadata["base_system_hash"] = current_hash
     return fresh
 
 
-def _codeagent_vars_dict(agent_id: str) -> dict[str, str]:
+def _codeagent_vars_dict(agent_id: str, root: Path | None = None) -> dict[str, str]:
     """CodeAgent-specific variables extending Seed's base vars.
 
-    All project working paths are under ``.codeagent/{agent_id}/``.
+    All project working paths are under ``<project_root>/.codeagent/{agent_id}/``.
     The ``SESSIONS_ARTIFACTS`` remains under the system-level agent home
     (shared across all projects for cross-session artifact access).
     """
-    from pathlib import Path
-
     from codeagent.core.paths import _agent_work_dir
     from seed.core.paths import agent_home
 
-    root = Path.cwd().resolve()
-    wd = _agent_work_dir(agent_id, root)
+    if root is None:
+        root = _workspace_root(agent_id)
+    wd = _agent_work_dir(agent_id, Path(root).resolve())
     return {
         "SESSIONS_ARTIFACTS": str(agent_home(agent_id) / "sessions" / "_artifacts"),
         "PLANS": str(wd / "plans"),
@@ -142,7 +160,7 @@ def _runtime_info_block() -> str:
     return "\n".join(lines)
 
 
-def fresh_system_prompt(*, agent_id: str | None = None) -> str:
+def fresh_system_prompt(*, agent_id: str | None = None, project_id: str = "") -> str:
     """
     System prompt for chat: respects Web UI ``config_md_enabled``, plugin skills
     (via ``build_system_prompt``), and optional persona ``memory.md``.
@@ -154,6 +172,7 @@ def fresh_system_prompt(*, agent_id: str | None = None) -> str:
     from seed.core.paths import agent_id_default
 
     aid = (agent_id or "").strip() or agent_id_default()
+    ws_root = _workspace_root(aid, project_id)
 
     from codeagent.core.settings import get_system_prompt_filenames
 
@@ -167,10 +186,10 @@ def fresh_system_prompt(*, agent_id: str | None = None) -> str:
     from codeagent.core.paths import read_agent_rules, read_global_rules
 
     rules_parts: list[str] = []
-    gr = read_global_rules()
+    gr = read_global_rules(ws_root)
     if gr:
         rules_parts.append(f"## Project Rules (.codeagent/rules.md)\n\n{gr}")
-    ar = read_agent_rules(aid)
+    ar = read_agent_rules(aid, ws_root)
     if ar:
         rules_parts.append(f"## Agent Rules (.codeagent/{aid}/rules.md)\n\n{ar}")
     if rules_parts:
@@ -180,7 +199,8 @@ def fresh_system_prompt(*, agent_id: str | None = None) -> str:
     from seed.core.config_plane import _build_seed_vars_dict, render_persona
 
     seed_vars = _build_seed_vars_dict(aid, project_root())
-    ca_vars = _codeagent_vars_dict(aid)
+    seed_vars["WORKSPACE"] = str(ws_root)
+    ca_vars = _codeagent_vars_dict(aid, ws_root)
     all_vars: dict[str, str] = {**seed_vars, **ca_vars}
 
     try:
