@@ -267,29 +267,14 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
                 {"detail": f"use_type must be one of {list(DEFAULT_PRESET_SLOTS)}"},
                 status_code=400,
             )
+        # 一次只设一个槽位：按能力分别指定默认模型，不再顺带改其它能力。
         set_default_preset_id_for_slot(use_type, pid)
-        # Multi-capability presets: a preset that supports several capabilities
-        # (e.g. chat + vision) can be set as default for each of them in one go.
-        extra_slots: list[str] = []
-        if pid:
-            from codeagent.core.default_presets import slot_capability
-            from seed_model_providers import preset_capabilities
-            for p in load_presets():
-                if str(p.get("id") or "").strip() != pid:
-                    continue
-                for ck in preset_capabilities(p):
-                    slot = slot_capability(ck)
-                    if slot != use_type and slot in DEFAULT_PRESET_SLOTS:
-                        set_default_preset_id_for_slot(slot, pid)
-                        extra_slots.append(slot)
-                break
         # Keep seed's legacy single-id in sync for the chat slot so other
         # in-process callers (speech_synth etc.) keep working.
         if use_type == "chat":
             set_default_preset_id(pid)
         return JSONResponse(
             {"ok": True, "use_type": use_type, "preset_id": pid,
-             "extra_slots": extra_slots,
              "default_preset_ids": get_default_preset_ids()}
         )
 

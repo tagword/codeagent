@@ -40,6 +40,10 @@ def resolve_audio_preset(preset_id: str | None = None) -> dict[str, Any]:
     if not pid:
         pid = ca_env.pick_default("", "CODEAGENT_AUDIO_PRESET_ID").strip()
     if not pid:
+        from codeagent.core.default_presets import get_default_preset_ids
+
+        pid = (get_default_preset_ids().get("audio") or "").strip()
+    if not pid:
         presets = list_audio_presets()
         if len(presets) == 1:
             return dict(presets[0])

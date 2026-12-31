@@ -104,7 +104,9 @@
     if (a) return a;
     const b = getGlobalDefault(slot);
     if (b) return b;
-    return '';
+    // 3. 服务端「默认模型」槽位（配置页 default_preset_ids；llm 槽位对应 chat）
+    const srv = window._llmDefaultPresetIds || {};
+    return srv[slot === 'llm' ? 'chat' : slot] || '';
   }
   function getEffectiveModelStack(sid) {
     const out = {};

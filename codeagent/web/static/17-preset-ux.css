@@ -1,8 +1,41 @@
-/* ============ Preset board (capability-grouped config) ============ */
+/* ============ Preset board ============ */
 .preset-board {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
+}
+
+/* 顶部「默认模型」行：一个能力槽位一个下拉 */
+.preset-defaults {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-subtle);
+}
+.preset-defaults__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.preset-defaults__label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.preset-defaults__select {
+  max-width: 190px;
+  min-width: 110px;
+}
+
+/* 平铺卡片列表（一个 preset 只出现一次） */
+.preset-board-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
 }
 .preset-board-section {
   border: 1px solid var(--border);
@@ -64,6 +97,12 @@
   background: var(--bg-subtle);
   color: var(--text-secondary);
   border: 1px solid var(--border);
+}
+.preset-card__badge--cap.is-default {
+  background: var(--accent-soft, var(--bg-subtle));
+  color: var(--accent, var(--text));
+  border-color: var(--accent, var(--border));
+  font-weight: 600;
 }
 
 /* Capability multi-select chips（一个模型可同时勾多个能力） */

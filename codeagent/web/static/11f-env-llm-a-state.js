@@ -13,9 +13,22 @@
 let llmDefaultId = '';
 let llmProviderCatalog = [];
 window._llmPresetsCache = [];
+// 各能力槽位的默认 preset id（/api/ui/llm/presets 的 default_preset_ids）
+window._llmDefaultPresetIds = {};
 
 var PRESET_USE_TYPE_LABELS = { chat: '对话', image: '生图', vision: '识图', audio: '语音识别', speech: '朗读', music: '音乐', video_gen: '视频生成' };
 var PRESET_USE_TYPE_ORDER = ['chat', 'vision', 'image', 'audio', 'music', 'video_gen', 'speech'];
+// 能力 key → 默认槽位名（生图槽位历史上叫 image_gen）
+var PRESET_CAPABILITY_SLOTS = { chat: 'chat', vision: 'vision', image: 'image_gen', audio: 'audio', music: 'music', video_gen: 'video_gen', speech: 'speech' };
+// 配置页「默认模型」行展示的槽位（顺序即展示顺序）
+var PRESET_DEFAULT_SLOTS = [
+  { slot: 'chat', cap: 'chat' },
+  { slot: 'vision', cap: 'vision' },
+  { slot: 'image_gen', cap: 'image' },
+  { slot: 'audio', cap: 'audio' },
+  { slot: 'music', cap: 'music' },
+  { slot: 'video_gen', cap: 'video_gen' },
+];
 // 能力 key → preset 上的 supports_* 字段（与后端 CAPABILITY_FLAGS 对齐）
 var PRESET_CAPABILITY_FLAGS = {
   chat: '',

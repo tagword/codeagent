@@ -4,29 +4,38 @@
 
 **一个模型一份配置，可同时支持多个能力**（chat / vision / image / audio / speech / music / video_gen），
 解除原来 `use_type` 单值互斥；老数据（只有 `use_type` 或单个 `supports_*`）继续可用。
+**只勾了什么能力，就只算什么能力**——不再隐式补 `chat`，徽标也只显示实际勾选的能力。
 
 ### 后端
 
 - `seed-model-providers`：新增 `CAPABILITY_FLAGS` / `normalize_capabilities` / `preset_capabilities`；
   `materialize_preset_from_form` 输出 `capabilities` 数组 + 多个 `supports_*`；
   优先级 显式 `capabilities` > `use_type` > 目录推断 > chat；`use_type` 保留为兼容主用途（优先非 chat 能力）
-- `seed`：`llm_presets.save_presets` 保留 `capabilities` 列表并按能力回写 `supports_*`（含 `supports_video_gen`）
+- `seed`：`llm_presets.save_presets` 保留 `capabilities` 列表并按能力回写 `supports_*`（含 `supports_video_gen`）；
+  `_cfg_capabilities` 不再隐式补 `chat`
+- `seed-tools`：`resolve_capability_preset` 支持 capabilities 列表，并在「活动上下文 → 环境变量」之后
+  增加第 3 级兜底：读 `config/default_presets.json` 的对应能力槽位（配置页「默认模型」行写入）
 - `codeagent`：`preset_supports_vision` / `preset_supports_audio` 识别 `capabilities` 列表；
-  `speech_synth` 凭据挑选优先 speech 能力；`default_presets` 新增 `slot_capability()` / `capability_slot()`
-  （槽位 `image_gen` ↔ 能力 `image`）
-- `POST /api/ui/llm/presets/default`：`use_type` 接受能力 key（`image` → `image_gen`）；
-  设默认时按 preset 的 `capabilities` 展开到各槽位，返回 `extra_slots`
+  `vision_models` / `audio_models` 兜底读 `default_preset_ids` 槽位；
+  `speech_synth` 优先选勾了 `speech` 能力的 preset（对话默认次之）；
+  `default_presets` 新增 `slot_capability()` / `capability_slot()`（槽位 `image_gen` ↔ 能力 `image`）
+- `POST /api/ui/llm/presets/default`：**一次只设一个槽位**（去掉早期 `extra_slots` 批量展开）；
+  `use_type` 接受能力 key（`image` → `image_gen`）；返回 `default_preset_ids`
 
 ### 前端
 
+- 「多模型预设」改为**平铺列表**（多能力 preset 只出现一次）；顶部新增**「默认模型」行**：
+  对话 / 识图 / 生图 / 语音 / 音乐 / 视频 各一个下拉（只列支持该能力的 preset，空 = 未配置）
+- 卡片去掉「设为默认」按钮；能力徽标只显示实际勾选的能力，命中该能力默认的标「默认 ·」
 - 表单「用途」单选 → 「能力（可多选）」chips（`.preset-cap-chip`）；模型下拉列出供应商全部模型，不再按用途过滤
-- 看板按能力分组（多能力 preset 出现在它支持的每个分组）；卡片显示能力徽标；「设为默认」按能力槽位提交
-- 各多模态下拉（chat / vision / image / audio / music / video_gen）统一走 `presetSupportsCapability(p, cap)`
+- 各多模态下拉（chat / vision / image / audio / music / video_gen）统一走 `presetSupportsCapability(p, cap)`；
+  `ModelStackState.getEffectiveModel` 增加第 3 级兜底：服务端 `default_preset_ids`
 
 ### 测试
 
-- `codeagent/tests/test_preset_support.py`：capabilities 列表判定 + 槽位↔能力映射
+- `codeagent/tests/test_preset_support.py`：capabilities 列表判定 + 槽位↔能力映射 + 默认槽位端点（单槽位写入/清空/未知槽位 400）+ speech 优先
 - `seed-model-providers/tests/test_model_providers.py`：多能力 materialize / 规范化用例
+- `seed-tools/tests/test_preset_helpers.py`：默认槽位兜底与优先级（5 例）
 
 ## 1.2.19 (2026-12-29)
 

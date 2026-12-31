@@ -1,14 +1,15 @@
 /* ================================================================
  * 11f-env-llm-c-board.js
  *   LLM Preset 看板与网络层：
- *     - 渲染 (renderPresetBoard)：按能力分组展示所有 preset（多能力模型出现在多个分组）
+ *     - 渲染 (renderPresetBoard)：平铺列表 + 顶部「默认模型」槽位行
+ *     - 默认行 (renderDefaultSlotsRow)：每个能力槽位一个下拉，写 default_preset_ids[slot]
  *     - 网络 (loadLlmPresets)：拉 /api/ui/llm/presets 写回缓存
  *     - 卡片 (buildPresetCard)：单条 preset 的卡片 + 展开/编辑
  *     - 新建 (showNewPresetForm)：点 + 添加 时插入临时表单
  *     - init IIFE：DOMContentLoaded 时绑定 + 首次加载
  *
  *   依赖 11f-env-llm-a-state.js (inferPresetUseType / llmDefaultId /
- *     PRESET_USE_TYPE_LABELS / PRESET_USE_TYPE_ORDER /
+ *     PRESET_USE_TYPE_LABELS / PRESET_CAPABILITY_SLOTS / PRESET_DEFAULT_SLOTS /
  *     PRESET_BOARD_EMPTY_HINTS / providerLabel / resolvePresetProviderId /
  *     presetCapabilities / presetSupportsCapability)
  *        11f-env-llm-b-form.js (presetFormHtml / wirePresetForm /
@@ -29,53 +30,89 @@ function renderPresetBoard(presets) {
   list.innerHTML = '';
   list.className = 'preset-board';
 
-  PRESET_USE_TYPE_ORDER.forEach(function(useType) {
-    const section = document.createElement('section');
-    section.className = 'preset-board-section';
-    section.setAttribute('data-use-type', useType);
+  // 顶部：按能力分别指定默认模型（一个槽位一个下拉）
+  list.appendChild(renderDefaultSlotsRow(presets));
 
-    // 一个模型可以支持多个能力 → 出现在它支持的每个分组里
-    const sectionPresets = presets.filter(function(p) {
-      return presetSupportsCapability(p, useType);
+  const cards = document.createElement('div');
+  cards.className = 'preset-board-list';
+  if (!presets.length) {
+    const empty = document.createElement('p');
+    empty.className = 'preset-board-section__empty';
+    empty.textContent = '暂无预设，点右上角“+ 新增”添加模型';
+    cards.appendChild(empty);
+  } else {
+    presets.forEach(function(p) {
+      cards.appendChild(buildPresetCard(p));
+    });
+  }
+  list.appendChild(cards);
+}
+
+/** 顶部「默认模型」行：每个能力槽位一个下拉，写 default_preset_ids[slot]。 */
+function renderDefaultSlotsRow(presets) {
+  const defaults = window._llmDefaultPresetIds || {};
+  const row = document.createElement('div');
+  row.className = 'preset-defaults';
+  PRESET_DEFAULT_SLOTS.forEach(function(def) {
+    const item = document.createElement('label');
+    item.className = 'preset-defaults__item';
+
+    const label = document.createElement('span');
+    label.className = 'preset-defaults__label';
+    label.textContent = PRESET_USE_TYPE_LABELS[def.cap] || def.cap;
+
+    const sel = document.createElement('select');
+    sel.className = 'form-input-sm preset-defaults__select';
+    sel.setAttribute('data-slot', def.slot);
+
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = '未配置';
+    sel.appendChild(ph);
+
+    presets.filter(function(p) { return presetSupportsCapability(p, def.cap); })
+      .forEach(function(p) {
+        const o = document.createElement('option');
+        o.value = p.id || '';
+        o.textContent = presetCardTitle(p);
+        sel.appendChild(o);
+      });
+
+    const cur = String(defaults[def.slot] || '');
+    sel.value = cur;
+    if (sel.value !== cur) sel.value = '';
+
+    sel.addEventListener('change', function() {
+      setPresetDefaultForSlot(def.slot, sel.value || '');
     });
 
-    const head = document.createElement('div');
-    head.className = 'preset-board-section__head';
-    const title = document.createElement('h4');
-    title.className = 'preset-board-section__title';
-    title.textContent = PRESET_USE_TYPE_LABELS[useType] || useType;
-    const count = document.createElement('span');
-    count.className = 'preset-board-section__count';
-    count.textContent = String(sectionPresets.length);
-    title.appendChild(count);
-
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'btn btn--ghost btn--xs preset-board-add';
-    addBtn.textContent = '+ 添加' + (PRESET_USE_TYPE_LABELS[useType] || useType);
-    addBtn.addEventListener('click', function() { showNewPresetForm(useType, section); });
-
-    head.appendChild(title);
-    head.appendChild(addBtn);
-    section.appendChild(head);
-
-    const body = document.createElement('div');
-    body.className = 'preset-board-section__body';
-
-    if (!sectionPresets.length) {
-      const empty = document.createElement('p');
-      empty.className = 'preset-board-section__empty';
-      empty.textContent = PRESET_BOARD_EMPTY_HINTS[useType] || '暂无预设';
-      body.appendChild(empty);
-    } else {
-      sectionPresets.forEach(function(p) {
-        body.appendChild(buildPresetCard(p));
-      });
-    }
-
-    section.appendChild(body);
-    list.appendChild(section);
+    item.appendChild(label);
+    item.appendChild(sel);
+    row.appendChild(item);
   });
+  return row;
+}
+
+async function setPresetDefaultForSlot(slot, presetId) {
+  const st = llmDom.status;
+  try {
+    const r = await fetch('/api/ui/llm/presets/default', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ preset_id: presetId, use_type: slot }),
+    });
+    const j = await r.json().catch(function() { return {}; });
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    await loadLlmPresets();
+    if (typeof refreshMultimodalModelSelects === 'function') {
+      await refreshMultimodalModelSelects();
+    } else {
+      refreshChatModelSelect();
+    }
+  } catch (e) {
+    if (st) { st.classList.add('is-err'); st.textContent = String(e); }
+  }
 }
 
 async function loadLlmPresets() {
@@ -92,6 +129,7 @@ async function loadLlmPresets() {
     window._llmPresetsCache = presets;
     window._llmDefaultId = j.default_id || '';
     llmDefaultId = j.default_id || '';
+    window._llmDefaultPresetIds = j.default_preset_ids || {};
     if (j.providers && j.providers.length) llmProviderCatalog = j.providers;
 
     renderPresetBoard(presets);
@@ -114,12 +152,6 @@ async function loadLlmPresets() {
 function buildPresetCard(p) {
   const wrap = document.createElement('div');
   wrap.className = 'preset-card-wrap';
-  const isDefault = p.id === llmDefaultId;
-  // 多能力 preset：只要支持任一能力就允许设默认（后端按 capabilities 展开到各槽位）
-  const defaultSlot = PRESET_USE_TYPE_ORDER.find(function(c) {
-    return presetSupportsCapability(p, c);
-  }) || '';
-
   const header = document.createElement('div');
   header.className = 'preset-card';
 
@@ -129,22 +161,19 @@ function buildPresetCard(p) {
   const nameRow = document.createElement('div');
   nameRow.className = 'preset-card__name';
   nameRow.textContent = presetCardTitle(p);
-  if (isDefault) {
-    const badge = document.createElement('span');
-    badge.className = 'preset-card__badge';
-    badge.textContent = '默认';
-    nameRow.appendChild(badge);
-  }
   const provBadge = document.createElement('span');
   provBadge.className = 'preset-card__badge preset-card__badge--provider';
   provBadge.textContent = providerLabel(p);
   nameRow.appendChild(provBadge);
 
-  // 能力徽标：一个模型支持哪些能力一目了然
+  // 能力徽标：只显示用户勾选的能力；被设为该能力默认的标「默认」
+  const defaultIds = window._llmDefaultPresetIds || {};
   presetCapabilities(p).forEach(function(cap) {
+    const slot = PRESET_CAPABILITY_SLOTS[cap] || cap;
+    const isDef = !!p.id && defaultIds[slot] === p.id;
     const capBadge = document.createElement('span');
-    capBadge.className = 'preset-card__badge preset-card__badge--cap';
-    capBadge.textContent = PRESET_USE_TYPE_LABELS[cap] || cap;
+    capBadge.className = 'preset-card__badge preset-card__badge--cap' + (isDef ? ' is-default' : '');
+    capBadge.textContent = (PRESET_USE_TYPE_LABELS[cap] || cap) + (isDef ? ' · 默认' : '');
     nameRow.appendChild(capBadge);
   });
 
@@ -161,36 +190,6 @@ function buildPresetCard(p) {
 
   const actions = document.createElement('div');
   actions.className = 'preset-card__actions';
-
-  if (!isDefault && defaultSlot) {
-    const btnDefault = document.createElement('button');
-    btnDefault.type = 'button';
-    btnDefault.className = 'btn btn--ghost btn--xs';
-    btnDefault.textContent = '设为默认';
-    btnDefault.addEventListener('click', async function(ev) {
-      ev.stopPropagation();
-      try {
-        const dr = await fetch('/api/ui/llm/presets/default', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ preset_id: p.id, use_type: defaultSlot }),
-        });
-        const dj = await dr.json().catch(function() { return {}; });
-        if (!dr.ok) throw new Error(dj.detail || dr.statusText);
-        await loadLlmPresets();
-        if (typeof refreshMultimodalModelSelects === 'function') {
-          await refreshMultimodalModelSelects();
-        } else {
-          refreshChatModelSelect();
-        }
-      } catch (e) {
-        const st = llmDom.status;
-        if (st) { st.classList.add('is-err'); st.textContent = String(e); }
-      }
-    });
-    actions.appendChild(btnDefault);
-  }
 
   const btnDel = document.createElement('button');
   btnDel.type = 'button';
@@ -269,9 +268,10 @@ function buildPresetCard(p) {
   return wrap;
 }
 
-function showNewPresetForm(preferredUseType, targetSection) {
+function showNewPresetForm(preferredUseType) {
   const list = llmDom.list;
   if (!list) return;
+  const cards = list.querySelector('.preset-board-list') || list;
 
   const existing = list.querySelector('.preset-card-wrap.is-new');
   if (existing) existing.remove();
@@ -303,17 +303,9 @@ function showNewPresetForm(preferredUseType, targetSection) {
 
   wrap.appendChild(editWrap);
 
-  if (targetSection) {
-    const body = targetSection.querySelector('.preset-board-section__body');
-    const empty = body && body.querySelector('.preset-board-section__empty');
-    if (empty) empty.remove();
-    if (body) body.insertBefore(wrap, body.firstChild);
-    else list.insertBefore(wrap, list.firstChild);
-  } else if (list.firstChild) {
-    list.insertBefore(wrap, list.firstChild);
-  } else {
-    list.appendChild(wrap);
-  }
+  const empty = cards.querySelector('.preset-board-section__empty');
+  if (empty) empty.remove();
+  cards.insertBefore(wrap, cards.firstChild);
 
   setSelectedCapabilities(editWrap, [useType]);
   syncPresetFormFromProvider(editWrap, { capabilities: [useType], providerId: resolvePresetProviderId(seed) });

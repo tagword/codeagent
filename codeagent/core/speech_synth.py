@@ -324,14 +324,15 @@ def _minimax_credentials_from_llm_presets(base: Path | None = None) -> tuple[str
         host = _host_from_preset_base_url(str(p.get("base_url") or ""))
         # 多能力 preset：支持 speech 的优先（其次 chat / M2 系列），不再只看 use_type
         caps = _preset_capabilities(p)
-        if pid and pid == default_id:
-            rank = 0
-        elif "speech" in caps:
-            rank = 1
-        elif "chat" in caps or "M2" in str(p.get("model") or ""):
+        # 明确勾了 speech 能力的优先（对话默认若也勾了 speech 则最高）
+        if "speech" in caps:
+            rank = 0 if (pid and pid == default_id) else 1
+        elif pid and pid == default_id:
             rank = 2
-        else:
+        elif "chat" in caps or "M2" in str(p.get("model") or ""):
             rank = 3
+        else:
+            rank = 4
         ranked.append((rank, pid, key, host))
 
     if not ranked:

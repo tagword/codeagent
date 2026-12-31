@@ -102,3 +102,80 @@ def test_slot_capability_roundtrip():
     # 未知槽位/能力原样返回
     assert slot_capability("chat") == "chat"
     assert capability_slot("vision") == "vision"
+
+
+# ---------- POST /api/ui/llm/presets/default：一次只设一个槽位 ----------
+
+def _preset_routes_client(tmp_path):
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from codeagent.server.webui_handlers_envllm import build_envllm_routes
+
+    return TestClient(Starlette(routes=build_envllm_routes(tmp_path)))
+
+
+def test_default_endpoint_sets_only_requested_slot(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEED_PROJECT_ROOT", str(tmp_path))
+    from seed.core.llm_presets import save_presets
+
+    save_presets([
+        {
+            "id": "multi", "name": "Multi", "provider": "deepseek",
+            "base_url": "https://example.com/v1", "model": "m", "api_key": "k",
+            "capabilities": ["chat", "vision", "image"],
+            "supports_vision": True, "supports_image_gen": True,
+        },
+    ])
+    c = _preset_routes_client(tmp_path)
+    r = c.post("/llm/presets/default", json={"preset_id": "multi", "use_type": "vision"})
+    assert r.status_code == 200
+    ids = r.json()["default_preset_ids"]
+    assert ids == {"vision": "multi"}  # 不展开到 chat / image_gen
+
+
+def test_default_endpoint_normalizes_image_to_image_gen(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEED_PROJECT_ROOT", str(tmp_path))
+    c = _preset_routes_client(tmp_path)
+    r = c.post("/llm/presets/default", json={"preset_id": "p", "use_type": "image"})
+    assert r.status_code == 200
+    assert r.json()["default_preset_ids"] == {"image_gen": "p"}
+
+
+def test_default_endpoint_clears_slot_with_empty_preset_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEED_PROJECT_ROOT", str(tmp_path))
+    c = _preset_routes_client(tmp_path)
+    c.post("/llm/presets/default", json={"preset_id": "p", "use_type": "music"})
+    r = c.post("/llm/presets/default", json={"preset_id": "", "use_type": "music"})
+    assert r.status_code == 200
+    assert r.json()["default_preset_ids"] == {}
+
+
+def test_default_endpoint_rejects_unknown_slot(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEED_PROJECT_ROOT", str(tmp_path))
+    c = _preset_routes_client(tmp_path)
+    r = c.post("/llm/presets/default", json={"preset_id": "p", "use_type": "bogus"})
+    assert r.status_code == 400
+
+
+def test_minimax_speech_preset_preferred_over_chat_default(monkeypatch):
+    """勾了 speech 能力的 preset 优先用于朗读（即使对话默认是另一个 minimax 预设）。"""
+    import codeagent.core.speech_synth as ss
+    import seed.core.llm_presets as lp
+
+    presets = [
+        {
+            "id": "chat-m", "provider": "minimax", "api_key": "chatkey",
+            "base_url": "https://api.minimaxi.com/v1", "model": "MiniMax-M2",
+            "capabilities": ["chat"],
+        },
+        {
+            "id": "tts-m", "provider": "minimax", "api_key": "ttskey",
+            "base_url": "https://api.minimaxi.com/v1", "model": "speech-02",
+            "capabilities": ["speech"],
+        },
+    ]
+    monkeypatch.setattr(lp, "load_presets", lambda: presets)
+    monkeypatch.setattr(lp, "get_default_preset_id", lambda: "chat-m")
+    key, _host = ss._minimax_credentials_from_llm_presets()
+    assert key == "ttskey"

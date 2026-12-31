@@ -52,6 +52,10 @@ def get_vision_executor(vision_llm_id: str | None = None):
     pid = (vision_llm_id or "").strip()
     if not pid:
         pid = ca_env.pick_default("", "CODEAGENT_VISION_PRESET_ID").strip()
+    if not pid:
+        from codeagent.core.default_presets import get_default_preset_ids
+
+        pid = (get_default_preset_ids().get("vision") or "").strip()
     preset = resolve_preset_id(pid) if pid else None
     if preset and preset_supports_vision(preset):
         return llm_executor_from_resolved(preset)
