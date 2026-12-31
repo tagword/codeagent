@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tagword-codeagent"
-version = "1.2.19"
+version = "1.2.20"
 description = "Autonomous AI coding agent driven by Markdown config — DeepSeek-ready, CLI + Web UI, 45+ tools, self-hosted"
 readme = "README.md"
 license = { text = "MIT" }
@@ -27,9 +27,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Application Frameworks",
 ]
 dependencies = [
-    "seed-kernel>=1.0.26",
-    "seed-model-providers>=1.0.5",
-    "seed-toolbox[code]>=1.0.12",
+    "seed-kernel>=1.0.27",
+    "seed-model-providers>=1.0.6",
+    "seed-toolbox[code]>=1.0.13",
     "uvicorn[standard]>=0.30.0",
     "starlette>=0.37.0"
 ]

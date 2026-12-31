@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — LLM preset 多能力（capabilities）
+## 1.2.20 (2026-12-31)
+
+### LLM preset 多能力（capabilities）
 
 **一个模型一份配置，可同时支持多个能力**（chat / vision / image / audio / speech / music / video_gen），
 解除原来 `use_type` 单值互斥；老数据（只有 `use_type` 或单个 `supports_*`）继续可用。
@@ -36,6 +38,12 @@
 - `codeagent/tests/test_preset_support.py`：capabilities 列表判定 + 槽位↔能力映射 + 默认槽位端点（单槽位写入/清空/未知槽位 400）+ speech 优先
 - `seed-model-providers/tests/test_model_providers.py`：多能力 materialize / 规范化用例
 - `seed-tools/tests/test_preset_helpers.py`：默认槽位兜底与优先级（5 例）
+
+### 依赖（多能力 preset 需要全链路新版本）
+
+- `seed-kernel>=1.0.27`（原 `>=1.0.26`）：`save_presets` 写 `capabilities` 列表、不再隐式补 `chat`
+- `seed-model-providers>=1.0.6`（原 `>=1.0.5`）：`normalize_capabilities` / 多能力 materialize
+- `seed-toolbox[code]>=1.0.13`（原 `>=1.0.12`）：`resolve_capability_preset` 支持 capabilities + 默认槽位兜底
 
 ## 1.2.19 (2026-12-29)
 
