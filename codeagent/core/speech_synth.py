@@ -283,6 +283,26 @@ def _host_from_preset_base_url(base_url: str) -> str:
     return raw
 
 
+def _preset_capabilities(p: dict) -> set[str]:
+    """preset 支持的能力集合（优先 capabilities，回退 supports_* / use_type）。"""
+    caps = p.get("capabilities")
+    out = {str(c).strip().lower() for c in caps} if isinstance(caps, (list, tuple)) else set()
+    for key, flag in (
+        ("vision", "supports_vision"),
+        ("image", "supports_image_gen"),
+        ("audio", "supports_audio"),
+        ("speech", "supports_speech"),
+        ("music", "supports_music"),
+        ("video_gen", "supports_video_gen"),
+    ):
+        if p.get(flag) is True:
+            out.add(key)
+    if not out:
+        ut = str(p.get("use_type") or "").strip().lower()
+        out.add(ut or "chat")
+    return out
+
+
 def _minimax_credentials_from_llm_presets(base: Path | None = None) -> tuple[str, str]:
     """Use MiniMax LLM preset api_key (e.g. MiniMax-M2.7 chat) for T2A — same platform key."""
     try:
@@ -302,13 +322,16 @@ def _minimax_credentials_from_llm_presets(base: Path | None = None) -> tuple[str
             continue
         pid = str(p.get("id") or "").strip()
         host = _host_from_preset_base_url(str(p.get("base_url") or ""))
-        use_type = str(p.get("use_type") or "").strip().lower()
+        # 多能力 preset：支持 speech 的优先（其次 chat / M2 系列），不再只看 use_type
+        caps = _preset_capabilities(p)
         if pid and pid == default_id:
             rank = 0
-        elif use_type in ("", "chat") or "M2" in str(p.get("model") or ""):
+        elif "speech" in caps:
             rank = 1
-        else:
+        elif "chat" in caps or "M2" in str(p.get("model") or ""):
             rank = 2
+        else:
+            rank = 3
         ranked.append((rank, pid, key, host))
 
     if not ranked:

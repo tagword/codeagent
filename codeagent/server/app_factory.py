@@ -156,7 +156,7 @@ def create_app():
             return JSONResponse(
                 {
                     "detail": (
-                        "发送图片需要 supports_vision 的多模态预设，"
+                        "发送图片需要支持「识图」能力的预设，"
                         "或已配置 MiniMax MCP（understand_image）"
                     )
                 },

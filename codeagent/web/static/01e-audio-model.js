@@ -37,7 +37,7 @@ async function refreshAudioModelSelect() {
     const r = await fetch('/api/ui/llm/presets');
     if (!r.ok) return;
     const j = await r.json();
-    const presets = (j.presets || []).filter(function(p) { return p.supports_audio === true; });
+    const presets = (j.presets || []).filter(function(p) { return (typeof presetSupportsCapability === 'function') ? presetSupportsCapability(p, 'audio') : p.supports_audio === true; });
     window._audioPresetsCache = presets;
     const cur = getSelectedAudioModel();
     sel.innerHTML = '';

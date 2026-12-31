@@ -53,14 +53,27 @@
   line-height: 1.55;
 }
 
-/* Capability segmented control */
-.preset-use-type-seg {
+/* 多行 hint（已选能力 + 每个能力的消费方） */
+.preset-capability-hint {
+  white-space: pre-line;
+  line-height: 1.6;
+}
+
+/* 能力徽标（卡片上显示该模型支持的能力） */
+.preset-card__badge--cap {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+/* Capability multi-select chips（一个模型可同时勾多个能力） */
+.preset-cap-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-bottom: var(--sp-2);
 }
-.preset-use-type-seg__btn {
+.preset-cap-chip {
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   background: var(--bg-panel);
@@ -71,15 +84,16 @@
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.preset-use-type-seg__btn:hover {
+.preset-cap-chip:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }
-.preset-use-type-seg__btn.is-active {
+.preset-cap-chip.is-active {
   background: var(--accent-softer);
   border-color: var(--accent-soft);
   color: var(--accent);
 }
+
 .preset-copy-row { margin-top: var(--sp-2); }
 
 /* ============ Compose model stack ============ */

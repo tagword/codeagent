@@ -27,7 +27,7 @@ async function refreshMusicModelSelect() {
     const r = await fetch('/api/ui/llm/presets');
     if (!r.ok) return;
     const j = await r.json();
-    const presets = (j.presets || []).filter(function(p) { return p.supports_music === true; });
+    const presets = (j.presets || []).filter(function(p) { return (typeof presetSupportsCapability === 'function') ? presetSupportsCapability(p, 'music') : p.supports_music === true; });
     window._musicPresetsCache = presets;
     const cur = getSelectedMusicModel();
     sel.innerHTML = '';

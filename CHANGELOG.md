@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — LLM preset 多能力（capabilities）
+
+**一个模型一份配置，可同时支持多个能力**（chat / vision / image / audio / speech / music / video_gen），
+解除原来 `use_type` 单值互斥；老数据（只有 `use_type` 或单个 `supports_*`）继续可用。
+
+### 后端
+
+- `seed-model-providers`：新增 `CAPABILITY_FLAGS` / `normalize_capabilities` / `preset_capabilities`；
+  `materialize_preset_from_form` 输出 `capabilities` 数组 + 多个 `supports_*`；
+  优先级 显式 `capabilities` > `use_type` > 目录推断 > chat；`use_type` 保留为兼容主用途（优先非 chat 能力）
+- `seed`：`llm_presets.save_presets` 保留 `capabilities` 列表并按能力回写 `supports_*`（含 `supports_video_gen`）
+- `codeagent`：`preset_supports_vision` / `preset_supports_audio` 识别 `capabilities` 列表；
+  `speech_synth` 凭据挑选优先 speech 能力；`default_presets` 新增 `slot_capability()` / `capability_slot()`
+  （槽位 `image_gen` ↔ 能力 `image`）
+- `POST /api/ui/llm/presets/default`：`use_type` 接受能力 key（`image` → `image_gen`）；
+  设默认时按 preset 的 `capabilities` 展开到各槽位，返回 `extra_slots`
+
+### 前端
+
+- 表单「用途」单选 → 「能力（可多选）」chips（`.preset-cap-chip`）；模型下拉列出供应商全部模型，不再按用途过滤
+- 看板按能力分组（多能力 preset 出现在它支持的每个分组）；卡片显示能力徽标；「设为默认」按能力槽位提交
+- 各多模态下拉（chat / vision / image / audio / music / video_gen）统一走 `presetSupportsCapability(p, cap)`
+
+### 测试
+
+- `codeagent/tests/test_preset_support.py`：capabilities 列表判定 + 槽位↔能力映射
+- `seed-model-providers/tests/test_model_providers.py`：多能力 materialize / 规范化用例
+
 ## 1.2.19 (2026-12-29)
 
 ### 依赖（避开 seed-kernel 1.0.25 的 bash 丢失回归）

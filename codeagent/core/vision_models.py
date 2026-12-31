@@ -17,6 +17,10 @@ def list_vision_presets() -> list[dict[str, Any]]:
 def preset_supports_vision(preset: dict[str, Any] | None) -> bool:
     if not isinstance(preset, dict):
         return False
+    # 多能力 preset：capabilities 含 vision 即支持（兼容老 supports_vision 布尔）
+    caps = preset.get("capabilities")
+    if isinstance(caps, (list, tuple)) and "vision" in {str(c).strip().lower() for c in caps}:
+        return True
     return preset.get("supports_vision") is True
 
 

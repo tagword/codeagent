@@ -28,7 +28,7 @@ async function refreshModelSelect() {
     if (!r.ok) return;
     const j = await r.json();
     const presets = (j.presets || []).filter(function(p) {
-      return inferPresetUseType(p) === 'chat';
+      return typeof presetSupportsCapability === 'function' ? presetSupportsCapability(p, 'chat') : inferPresetUseType(p) === 'chat';
     });
     const defaultId = j.default_id || '';
     modelSelect.innerHTML = '<option value="__default__">默认模型</option>';

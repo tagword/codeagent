@@ -67,7 +67,7 @@ async function refreshVisionModelSelect() {
     const r = await fetch('/api/ui/llm/presets');
     if (!r.ok) return;
     const j = await r.json();
-    const presets = (j.presets || []).filter(function(p) { return p.supports_vision === true; });
+    const presets = (j.presets || []).filter(function(p) { return (typeof presetSupportsCapability === 'function') ? presetSupportsCapability(p, 'vision') : p.supports_vision === true; });
     window._visionPresetsCache = presets;
     const cur = getSelectedVisionModel();
     const mcpSentinel = window._mcpVisionSentinel || '__mcp_minimax__';

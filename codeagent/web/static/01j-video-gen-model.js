@@ -27,7 +27,7 @@ async function refreshVideoGenModelSelect() {
     const r = await fetch('/api/ui/llm/presets');
     if (!r.ok) return;
     const j = await r.json();
-    const presets = (j.presets || []).filter(function(p) { return p.supports_video_gen === true; });
+    const presets = (j.presets || []).filter(function(p) { return (typeof presetSupportsCapability === 'function') ? presetSupportsCapability(p, 'video_gen') : p.supports_video_gen === true; });
     window._videoGenPresetsCache = presets;
     const cur = getSelectedVideoGenModel();
     sel.innerHTML = '';

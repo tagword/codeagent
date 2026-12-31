@@ -1,7 +1,7 @@
 /* ================================================================
  * 11f-env-llm-c-board.js
  *   LLM Preset 看板与网络层：
- *     - 渲染 (renderPresetBoard)：按 use_type 分组展示所有 preset
+ *     - 渲染 (renderPresetBoard)：按能力分组展示所有 preset（多能力模型出现在多个分组）
  *     - 网络 (loadLlmPresets)：拉 /api/ui/llm/presets 写回缓存
  *     - 卡片 (buildPresetCard)：单条 preset 的卡片 + 展开/编辑
  *     - 新建 (showNewPresetForm)：点 + 添加 时插入临时表单
@@ -9,11 +9,12 @@
  *
  *   依赖 11f-env-llm-a-state.js (inferPresetUseType / llmDefaultId /
  *     PRESET_USE_TYPE_LABELS / PRESET_USE_TYPE_ORDER /
- *     PRESET_BOARD_EMPTY_HINTS / providerLabel / resolvePresetProviderId)
+ *     PRESET_BOARD_EMPTY_HINTS / providerLabel / resolvePresetProviderId /
+ *     presetCapabilities / presetSupportsCapability)
  *        11f-env-llm-b-form.js (presetFormHtml / wirePresetForm /
- *     wirePresetSaveAndTest / setSelectedUseType /
+ *     wirePresetSaveAndTest / setSelectedCapabilities / getSelectedCapabilities /
  *     syncPresetFormFromProvider / refreshPresetCopyFromOptions /
- *     updatePresetCapabilityHint / presetCardTitle)
+ *     updatePresetCapabilityHint / updatePresetModelCapHint / presetCardTitle)
  *   上游依赖：00-utils.js (escapeHtml)。
  *
  *   DOM 缓存：llmDom = { list, status, btnAdd, btnRefresh } 在 init IIFE
@@ -33,8 +34,9 @@ function renderPresetBoard(presets) {
     section.className = 'preset-board-section';
     section.setAttribute('data-use-type', useType);
 
+    // 一个模型可以支持多个能力 → 出现在它支持的每个分组里
     const sectionPresets = presets.filter(function(p) {
-      return inferPresetUseType(p) === useType;
+      return presetSupportsCapability(p, useType);
     });
 
     const head = document.createElement('div');
@@ -113,7 +115,10 @@ function buildPresetCard(p) {
   const wrap = document.createElement('div');
   wrap.className = 'preset-card-wrap';
   const isDefault = p.id === llmDefaultId;
-  const useType = inferPresetUseType(p);
+  // 多能力 preset：只要支持任一能力就允许设默认（后端按 capabilities 展开到各槽位）
+  const defaultSlot = PRESET_USE_TYPE_ORDER.find(function(c) {
+    return presetSupportsCapability(p, c);
+  }) || '';
 
   const header = document.createElement('div');
   header.className = 'preset-card';
@@ -135,6 +140,14 @@ function buildPresetCard(p) {
   provBadge.textContent = providerLabel(p);
   nameRow.appendChild(provBadge);
 
+  // 能力徽标：一个模型支持哪些能力一目了然
+  presetCapabilities(p).forEach(function(cap) {
+    const capBadge = document.createElement('span');
+    capBadge.className = 'preset-card__badge preset-card__badge--cap';
+    capBadge.textContent = PRESET_USE_TYPE_LABELS[cap] || cap;
+    nameRow.appendChild(capBadge);
+  });
+
   const detail = document.createElement('div');
   detail.className = 'preset-card__detail';
   const modelTxt = (p.model_label || p.model || '').trim();
@@ -149,7 +162,7 @@ function buildPresetCard(p) {
   const actions = document.createElement('div');
   actions.className = 'preset-card__actions';
 
-  if (!isDefault && useType === 'chat') {
+  if (!isDefault && defaultSlot) {
     const btnDefault = document.createElement('button');
     btnDefault.type = 'button';
     btnDefault.className = 'btn btn--ghost btn--xs';
@@ -161,7 +174,7 @@ function buildPresetCard(p) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ preset_id: p.id }),
+          body: JSON.stringify({ preset_id: p.id, use_type: defaultSlot }),
         });
         const dj = await dr.json().catch(function() { return {}; });
         if (!dr.ok) throw new Error(dj.detail || dr.statusText);
@@ -237,10 +250,11 @@ function buildPresetCard(p) {
       syncPresetFormFromProvider(editWrap, {
         providerId: resolvePresetProviderId(p),
         modelId: p.model || '',
-        useType: inferPresetUseType(p),
+        capabilities: presetCapabilities(p),
       });
       refreshPresetCopyFromOptions(editWrap);
       updatePresetCapabilityHint(editWrap);
+      updatePresetModelCapHint(editWrap);
     }
   });
 
@@ -272,7 +286,7 @@ function showNewPresetForm(preferredUseType, targetSection) {
   const editStatus = document.createElement('div');
   editStatus.className = 'status-line';
 
-  const seed = { provider: 'deepseek', provider_stored: 'deepseek', use_type: useType };
+  const seed = { provider: 'deepseek', provider_stored: 'deepseek', use_type: useType, capabilities: [useType] };
   if (useType === 'vision' || useType === 'image' || useType === 'audio') {
     seed.provider = 'ollama';
     seed.provider_stored = 'ollama';
@@ -301,8 +315,8 @@ function showNewPresetForm(preferredUseType, targetSection) {
     list.appendChild(wrap);
   }
 
-  setSelectedUseType(editWrap, useType);
-  syncPresetFormFromProvider(editWrap, { useType: useType, providerId: resolvePresetProviderId(seed) });
+  setSelectedCapabilities(editWrap, [useType]);
+  syncPresetFormFromProvider(editWrap, { capabilities: [useType], providerId: resolvePresetProviderId(seed) });
   wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 

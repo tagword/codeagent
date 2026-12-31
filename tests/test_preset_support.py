@@ -73,3 +73,32 @@ def test_vision_non_dict_false():
 def test_vision_truthy_non_bool_treated_false():
     assert preset_supports_vision({"supports_vision": 1}) is False
     assert preset_supports_vision({"supports_vision": "yes"}) is False
+
+
+# ---------- 多能力 capabilities 列表 ----------
+def test_audio_supports_via_capabilities_list():
+    assert preset_supports_audio({"capabilities": ["chat", "audio"]}) is True
+    assert preset_supports_audio({"capabilities": ["CHAT", " Audio "]}) is True
+    assert preset_supports_audio({"capabilities": ["chat", "vision"]}) is False
+
+
+def test_vision_supports_via_capabilities_list():
+    assert preset_supports_vision({"capabilities": ["chat", "vision"]}) is True
+    assert preset_supports_vision({"capabilities": ["chat", "image"]}) is False
+
+
+def test_capabilities_list_keeps_legacy_flag_support():
+    # 老数据（只有 supports_* 布尔）仍然有效
+    assert preset_supports_vision({"supports_vision": True}) is True
+    assert preset_supports_audio({"supports_audio": True}) is True
+
+
+# ---------- default_presets 槽位 ↔ 能力映射 ----------
+def test_slot_capability_roundtrip():
+    from codeagent.core.default_presets import capability_slot, slot_capability
+
+    assert slot_capability("image_gen") == "image"
+    assert capability_slot("image") == "image_gen"
+    # 未知槽位/能力原样返回
+    assert slot_capability("chat") == "chat"
+    assert capability_slot("vision") == "vision"

@@ -52,41 +52,46 @@ function presetProviderOptionsHtml(selectedId, includeCustom) {
   return opts;
 }
 
-function presetUseTypeSegmentHtml(selectedUseType) {
-  const cur = (selectedUseType || 'chat').trim();
-  let html = '<div class="preset-use-type-seg" role="group" aria-label="用途">';
+/** 能力多选 chips（一个模型一份配置，可同时勾 对话 + 识图 + …）。 */
+function presetCapabilityChipsHtml(selectedCaps) {
+  var caps = Array.isArray(selectedCaps) && selectedCaps.length ? selectedCaps : ['chat'];
+  var html = '<div class="preset-cap-chips" role="group" aria-label="能力">';
   PRESET_USE_TYPE_ORDER.forEach(function(ut) {
-    const label = PRESET_USE_TYPE_LABELS[ut] || ut;
-    const active = ut === cur ? ' is-active' : '';
-    html += '<button type="button" class="preset-use-type-seg__btn' + active + '" data-use-type="' + escAttr(ut) + '">' + escAttr(label) + '</button>';
+    var label = PRESET_USE_TYPE_LABELS[ut] || ut;
+    var on = caps.indexOf(ut) >= 0 ? ' is-active' : '';
+    var use = PRESET_CAPABILITY_USES[ut] ? ' title="' + escAttr(PRESET_CAPABILITY_USES[ut]) + '"' : '';
+    html += '<button type="button" class="preset-cap-chip' + on + '" data-cap="' + escAttr(ut) + '"' + use + '>' + escAttr(label) + '</button>';
   });
   html += '</div>';
   return html;
 }
 
-function getSelectedUseType(editWrap) {
-  if (!editWrap) return 'chat';
-  const active = editWrap.querySelector('.preset-use-type-seg__btn.is-active');
-  return (active && active.getAttribute('data-use-type')) || 'chat';
+function getSelectedCapabilities(editWrap) {
+  if (!editWrap) return ['chat'];
+  var caps = [];
+  editWrap.querySelectorAll('.preset-cap-chip.is-active').forEach(function(btn) {
+    var c = btn.getAttribute('data-cap');
+    if (c && caps.indexOf(c) < 0) caps.push(c);
+  });
+  return caps.length ? caps : ['chat'];
 }
 
-function setSelectedUseType(editWrap, useType) {
+function setSelectedCapabilities(editWrap, caps) {
   if (!editWrap) return;
-  const ut = (useType || 'chat').trim();
-  editWrap.querySelectorAll('.preset-use-type-seg__btn').forEach(function(btn) {
-    btn.classList.toggle('is-active', btn.getAttribute('data-use-type') === ut);
+  var list = Array.isArray(caps) && caps.length ? caps : ['chat'];
+  editWrap.querySelectorAll('.preset-cap-chip').forEach(function(btn) {
+    btn.classList.toggle('is-active', list.indexOf(btn.getAttribute('data-cap')) >= 0);
   });
 }
 
 function presetFormHtml(p) {
   p = p || {};
   const provider = resolvePresetProviderId(p);
-  const useType = inferPresetUseType(p);
   const manualConn = providerNeedsManualConnection(provider);
   const authNone = !p.auth_scheme || p.auth_scheme === 'None' || p.auth_scheme === '';
   return (
-    '<label class="form-label">用途</label>' +
-    presetUseTypeSegmentHtml(useType) +
+    '<label class="form-label">能力（可多选）</label>' +
+    presetCapabilityChipsHtml(presetCapabilities(p)) +
     '<label class="form-label">服务商</label>' +
     '<select class="preset-fld-provider md-select" style="max-width:100%;">' +
     presetProviderOptionsHtml(provider, true) +
@@ -94,6 +99,7 @@ function presetFormHtml(p) {
     '<div class="preset-catalog-fields"' + (manualConn ? ' style="display:none;"' : '') + '>' +
     '  <label class="form-label">模型</label>' +
     '  <select class="preset-fld-model-id md-select" style="max-width:100%;"></select>' +
+    '  <p class="form-hint preset-model-cap-hint" style="margin:var(--sp-1) 0 0;"></p>' +
     '  <div class="preset-manual-model-row" style="display:none;">' +
     '    <label class="form-label">模型名称（手动）</label>' +
     '    <input class="preset-fld-model-manual" type="text" placeholder="模型 id，如 qwen2.5:7b"/>' +
@@ -184,13 +190,13 @@ function applyConnectionFromPreset(editWrap, source) {
   updatePresetCapabilityHint(editWrap);
 }
 
-function refreshPresetModelOptions(editWrap, providerId, selectedModelId, useType) {
+function refreshPresetModelOptions(editWrap, providerId, selectedModelId) {
   const sel = editWrap.querySelector('.preset-fld-model-id');
   const manualRow = editWrap.querySelector('.preset-manual-model-row');
   const manualInp = editWrap.querySelector('.preset-fld-model-manual');
   if (!sel) return;
-  const ut = useType || getSelectedUseType(editWrap);
-  const rows = listProviderModelsGrouped(providerId, ut);
+  // 能力多选后模型下拉不再按用途过滤：列该供应商全部模型
+  const rows = listProviderModelsAll(providerId);
   sel.innerHTML = '';
   if (!rows.length) {
     sel.style.display = 'none';
@@ -209,19 +215,48 @@ function refreshPresetModelOptions(editWrap, providerId, selectedModelId, useTyp
     sel.appendChild(opt);
   });
   if (!sel.value && sel.options.length) sel.selectedIndex = 0;
+  updatePresetModelCapHint(editWrap);
 }
 
 function syncPresetFormFromProvider(editWrap, initial) {
   initial = initial || {};
   const provSel = editWrap.querySelector('.preset-fld-provider');
   const pid = initial.providerId || (provSel && provSel.value) || 'deepseek';
-  if (initial.useType) setSelectedUseType(editWrap, initial.useType);
+  if (Array.isArray(initial.capabilities)) setSelectedCapabilities(editWrap, initial.capabilities);
   if (provSel) setSelectValue(provSel, pid);
   syncPresetConnectionVisibility(editWrap);
-  refreshPresetModelOptions(editWrap, pid, initial.modelId || '', getSelectedUseType(editWrap));
+  refreshPresetModelOptions(editWrap, pid, initial.modelId || '');
   const modelSel = editWrap.querySelector('.preset-fld-model-id');
   if (modelSel && initial.modelId) setSelectValue(modelSel, initial.modelId);
   updatePresetCapabilityHint(editWrap);
+}
+
+/** 该模型在供应商目录里属于哪些能力 bucket（仅作「建议能力」提示，不强制）。 */
+function catalogCapabilitiesForModel(providerId, modelId) {
+  var out = [];
+  if (!providerId || !modelId) return out;
+  PRESET_USE_TYPE_ORDER.forEach(function(ut) {
+    var rows = listProviderModelsGrouped(providerId, ut);
+    if (rows.some(function(r) { return r.id === modelId; })) out.push(ut);
+  });
+  return out;
+}
+
+function updatePresetModelCapHint(editWrap) {
+  var hint = editWrap && editWrap.querySelector('.preset-model-cap-hint');
+  if (!hint) return;
+  var prov = (editWrap.querySelector('.preset-fld-provider') || {}).value || '';
+  var model = getFormModelName(editWrap) || '';
+  var suggested = catalogCapabilitiesForModel(prov, model);
+  if (!suggested.length) { hint.textContent = ''; return; }
+  var labels = suggested.map(function(c) { return PRESET_USE_TYPE_LABELS[c] || c; }).join('、');
+  var selected = getSelectedCapabilities(editWrap);
+  var missing = suggested.filter(function(c) { return selected.indexOf(c) < 0; });
+  var txt = '该模型在目录中标注：' + labels;
+  if (missing.length) {
+    txt += '（尚未勾选：' + missing.map(function(c) { return PRESET_USE_TYPE_LABELS[c] || c; }).join('、') + '）';
+  }
+  hint.textContent = txt;
 }
 
 function getFormModelName(editWrap) {
@@ -238,7 +273,7 @@ function getFormModelName(editWrap) {
 function formUsesManualConnection(editWrap) {
   const prov = (editWrap.querySelector('.preset-fld-provider') || {}).value || 'deepseek';
   if (providerNeedsManualConnection(prov)) return true;
-  const rows = listProviderModelsGrouped(prov, getSelectedUseType(editWrap));
+  const rows = listProviderModelsAll(prov);
   return rows.length === 0;
 }
 
@@ -246,16 +281,27 @@ function updatePresetCapabilityHint(editWrap) {
   const hint = editWrap && editWrap.querySelector('.preset-capability-hint');
   if (!hint) return;
   const prov = (editWrap.querySelector('.preset-fld-provider') || {}).value || 'deepseek';
-  const useType = getSelectedUseType(editWrap);
-  const cap = PRESET_USE_TYPE_LABELS[useType] || useType;
-  const extra = presetCapabilityHint(prov, useType);
-  hint.textContent = extra ? ('能力：' + cap + ' — ' + extra) : ('能力：' + cap);
+  const caps = getSelectedCapabilities(editWrap);
+  const parts = caps.map(function(ut) {
+    var label = PRESET_USE_TYPE_LABELS[ut] || ut;
+    var use = PRESET_CAPABILITY_USES[ut] || '';
+    return label + (use ? '（' + use + '）' : '');
+  });
+  var lines = ['已选能力：' + parts.join('、')];
+  // 每个能力的消费方提示（来自 state 的 PRESET_CAPABILITY_USES）
+  caps.forEach(function(ut) {
+    var t = (typeof presetCapabilityHint === 'function') ? presetCapabilityHint(prov, ut) : '';
+    if (t) lines.push('· ' + t);
+  });
+  hint.textContent = lines.join('\n');
 }
 
 function collectPresetPayload(editWrap, presetId) {
   const provider = (editWrap.querySelector('.preset-fld-provider') || {}).value.trim();
   const key = (editWrap.querySelector('.preset-fld-key') || {}).value.trim();
-  const useType = getSelectedUseType(editWrap);
+  const capabilities = getSelectedCapabilities(editWrap);
+  // 主用途（兼容字段）：优先非 chat 的能力，否则 chat —— 与后端 _apply_preset_capabilities 对齐
+  const useType = capabilities.find(function(c) { return c !== 'chat'; }) || 'chat';
   let maxTokens = parseInt((editWrap.querySelector('.preset-fld-max-tokens') || {}).value, 10);
   if (isNaN(maxTokens) || maxTokens < 256) maxTokens = 8192;
   if (maxTokens > 65536) maxTokens = 65536;
@@ -271,6 +317,7 @@ function collectPresetPayload(editWrap, presetId) {
       id: presetId || presetAutoId(prov, model),
       provider: prov,
       use_type: useType,
+      capabilities: capabilities,
       base_url: (editWrap.querySelector('.preset-fld-base') || {}).value.trim(),
       model: model,
       api_key: key,
@@ -285,6 +332,7 @@ function collectPresetPayload(editWrap, presetId) {
     id: presetId || presetAutoId(provider, model),
     provider: provider,
     use_type: useType,
+    capabilities: capabilities,
     model: model,
     api_key: key,
     auth_scheme: 'Bearer',
@@ -295,12 +343,12 @@ function collectPresetPayload(editWrap, presetId) {
 function wirePresetForm(editWrap, p) {
   p = p || {};
   if (p.id) editWrap.setAttribute('data-preset-id', p.id);
-  setSelectedUseType(editWrap, inferPresetUseType(p));
+  setSelectedCapabilities(editWrap, presetCapabilities(p));
 
   syncPresetFormFromProvider(editWrap, {
     providerId: resolvePresetProviderId(p),
     modelId: p.model || '',
-    useType: inferPresetUseType(p),
+    capabilities: presetCapabilities(p),
   });
   refreshPresetCopyFromOptions(editWrap);
 
@@ -308,23 +356,36 @@ function wirePresetForm(editWrap, p) {
   if (provSel) {
     provSel.addEventListener('change', function() {
       syncPresetConnectionVisibility(editWrap);
-      syncPresetFormFromProvider(editWrap, { useType: getSelectedUseType(editWrap) });
+      syncPresetFormFromProvider(editWrap, { capabilities: getSelectedCapabilities(editWrap) });
+      updatePresetModelCapHint(editWrap);
     });
   }
 
-  editWrap.querySelectorAll('.preset-use-type-seg__btn').forEach(function(btn) {
+  editWrap.querySelectorAll('.preset-cap-chip').forEach(function(btn) {
     btn.addEventListener('click', function() {
-      setSelectedUseType(editWrap, btn.getAttribute('data-use-type'));
-      syncPresetFormFromProvider(editWrap, { useType: getSelectedUseType(editWrap) });
+      btn.classList.toggle('is-active');
+      // 至少保留一个能力
+      if (!editWrap.querySelector('.preset-cap-chip.is-active')) btn.classList.add('is-active');
+      updatePresetCapabilityHint(editWrap);
+      updatePresetModelCapHint(editWrap);
     });
   });
 
   const modelSel = editWrap.querySelector('.preset-fld-model-id');
   const manualInp = editWrap.querySelector('.preset-fld-model-manual');
   const connModelInp = editWrap.querySelector('.preset-fld-model');
-  if (modelSel) modelSel.addEventListener('change', function() { updatePresetCapabilityHint(editWrap); });
-  if (manualInp) manualInp.addEventListener('input', function() { updatePresetCapabilityHint(editWrap); });
-  if (connModelInp) connModelInp.addEventListener('input', function() { updatePresetCapabilityHint(editWrap); });
+  if (modelSel) modelSel.addEventListener('change', function() {
+    updatePresetCapabilityHint(editWrap);
+    updatePresetModelCapHint(editWrap);
+  });
+  if (manualInp) manualInp.addEventListener('input', function() {
+    updatePresetCapabilityHint(editWrap);
+    updatePresetModelCapHint(editWrap);
+  });
+  if (connModelInp) connModelInp.addEventListener('input', function() {
+    updatePresetCapabilityHint(editWrap);
+    updatePresetModelCapHint(editWrap);
+  });
 
   const copySel = editWrap.querySelector('.preset-fld-copy-from');
   if (copySel) {
@@ -338,6 +399,7 @@ function wirePresetForm(editWrap, p) {
   }
 
   updatePresetCapabilityHint(editWrap);
+  updatePresetModelCapHint(editWrap);
 }
 
 function wirePresetSaveAndTest(editWrap, editStatus, options) {

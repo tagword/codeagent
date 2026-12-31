@@ -24,7 +24,7 @@ function stripModelPath(name) {
 function findChatPresetById(id) {
   if (!id) return null;
   return (window._llmPresetsCache || []).find(function(p) {
-    return p.id === id && (typeof inferPresetUseType !== 'function' || inferPresetUseType(p) === 'chat');
+    return p.id === id && (typeof presetSupportsCapability !== 'function' || presetSupportsCapability(p, 'chat'));
   }) || null;
 }
 
@@ -145,7 +145,7 @@ function autoSelectModelStackPresets() {
   const chatSel = document.getElementById('modelSelect');
   if (chatSel && !chatSel.disabled) {
     const chatPresets = (window._llmPresetsCache || []).filter(function(p) {
-      return typeof inferPresetUseType === 'function' && inferPresetUseType(p) === 'chat';
+      return typeof presetSupportsCapability === 'function' && presetSupportsCapability(p, 'chat');
     });
     const cur = typeof getSelectedModel === 'function' ? getSelectedModel() : '';
     if (!cur && chatPresets.length === 1 && chatPresets[0].id) {

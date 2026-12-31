@@ -9,6 +9,8 @@ Storage:
 - Ultimate fallback: seed's ``seed.default_model`` (chat only)
 
 Slots: ``chat``, ``vision``, ``image_gen``, ``audio``, ``music``, ``video_gen``.
+(``image_gen`` 是历史槽位名；preset 能力 key 用 ``image``，两者通过
+``SLOT_TO_CAPABILITY`` 映射，见 ``slot_capability()``。)
 """
 
 from __future__ import annotations
@@ -28,6 +30,31 @@ SLOTS: tuple[str, ...] = (
     "music",
     "video_gen",
 )
+
+# 槽位名 → preset 能力 key（历史遗留：槽位用 image_gen，能力用 image）
+SLOT_TO_CAPABILITY: dict[str, str] = {
+    "image_gen": "image",
+}
+
+
+def slot_capability(slot: str) -> str:
+    """槽位名 → 能力 key（未知槽位原样返回）。"""
+    return SLOT_TO_CAPABILITY.get(slot, slot)
+
+
+def capability_slot(capability: str) -> str:
+    """能力 key → 槽位名（slot_capability 的逆映射，未知能力原样返回）。"""
+    cap = str(capability or "").strip().lower()
+    for slot, mapped in SLOT_TO_CAPABILITY.items():
+        if mapped == cap:
+            return slot
+    return cap
+
+
+def default_slot_for_capability(capability: str) -> str:
+    """该能力对应的默认槽位名（多能力 preset 共享同一槽位）。"""
+    return capability_slot(capability)
+
 
 DEFAULT_PRESET_IDS_FILENAME = "default_presets.json"
 LEGACY_PRESET_IDS_FILENAME = "codeagent.default_preset_ids.json"

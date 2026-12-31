@@ -719,7 +719,7 @@ def _cmd_chat_llm(args):
             vision_preset_id or ""
         ):
             print(
-                '[error] 发送图片需要 --vision-llm（supports_vision）'
+                '[error] 发送图片需要 --vision-llm（支持「识图」能力的预设）'
                 ' 或已配置 MiniMax MCP（understand_image）'
             )
             continue

@@ -16,6 +16,26 @@ window._llmPresetsCache = [];
 
 var PRESET_USE_TYPE_LABELS = { chat: '对话', image: '生图', vision: '识图', audio: '语音识别', speech: '朗读', music: '音乐', video_gen: '视频生成' };
 var PRESET_USE_TYPE_ORDER = ['chat', 'vision', 'image', 'audio', 'music', 'video_gen', 'speech'];
+// 能力 key → preset 上的 supports_* 字段（与后端 CAPABILITY_FLAGS 对齐）
+var PRESET_CAPABILITY_FLAGS = {
+  chat: '',
+  vision: 'supports_vision',
+  image: 'supports_image_gen',
+  audio: 'supports_audio',
+  speech: 'supports_speech',
+  music: 'supports_music',
+  video_gen: 'supports_video_gen',
+};
+// 能力 key → 该能力在系统里的消费方（UI 提示用）
+var PRESET_CAPABILITY_USES = {
+  chat: '主对话 / 工具路由',
+  vision: 'vision_analyze · 图片附件',
+  image: 'image_generate',
+  audio: 'audio_transcribe · 音频附件',
+  speech: '气泡朗读 TTS',
+  music: 'music_generate',
+  video_gen: 'video_generate',
+};
 var SELF_HOSTED_PROVIDERS = ['ollama', 'openai_compatible', 'sglang', 'custom'];
 
 var PRESET_BOARD_EMPTY_HINTS = {
@@ -61,6 +81,35 @@ function inferPresetUseType(p) {
   return 'chat';
 }
 
+/**
+ * 一个 preset 支持的全部能力（多选）。兼容老数据：只有 use_type / 单值 supports_*。
+ * 返回按 PRESET_USE_TYPE_ORDER 排序的能力 key 数组，至少含 'chat'。
+ */
+function presetCapabilities(p) {
+  if (!p) return ['chat'];
+  if (typeof p === 'string') p = { use_type: p };
+  var caps = [];
+  if (Array.isArray(p.capabilities)) {
+    p.capabilities.forEach(function(c) {
+      var k = String(c || '').trim().toLowerCase();
+      if (PRESET_USE_TYPE_LABELS[k] && caps.indexOf(k) < 0) caps.push(k);
+    });
+  }
+  Object.keys(PRESET_CAPABILITY_FLAGS).forEach(function(k) {
+    var flag = PRESET_CAPABILITY_FLAGS[k];
+    if (flag && p[flag] === true && caps.indexOf(k) < 0) caps.push(k);
+  });
+  if (!caps.length) caps.push(inferPresetUseType(p) || 'chat');
+  return caps.sort(function(a, b) {
+    return PRESET_USE_TYPE_ORDER.indexOf(a) - PRESET_USE_TYPE_ORDER.indexOf(b);
+  });
+}
+
+/** 该 preset 是否支持某能力（看板分组 / 下拉候选过滤都走这个）。 */
+function presetSupportsCapability(p, capability) {
+  return presetCapabilities(p).indexOf(capability) >= 0;
+}
+
 function getProviderEntry(providerId) {
   return llmProviderCatalog.find(function(x) { return x.id === providerId; }) || null;
 }
@@ -73,6 +122,7 @@ function listProviderModelsGrouped(providerId, useType) {
   const entry = getProviderEntry(providerId);
   if (!entry || !entry.models || typeof entry.models !== 'object') return [];
   const ut = (useType || 'chat').trim();
+  // 目录 bucket 名与能力 key 一致（chat/vision/image/audio/music/video_gen/speech）
   const groups = entry.models[ut] || entry.models.chat || entry.models.default || [];
   if (!Array.isArray(groups)) return [];
   const rows = [];
@@ -82,6 +132,25 @@ function listProviderModelsGrouped(providerId, useType) {
     } else if (m && m.id) {
       rows.push({ id: String(m.id), label: m.label || m.id, useType: m.use_type || ut });
     }
+  });
+  return rows;
+}
+
+/**
+ * 供应商的全部模型（跨所有能力 bucket 去重），供「能力多选」表单用：
+ * 不再按用途过滤模型下拉 —— 用户选模型 + 勾能力。
+ */
+function listProviderModelsAll(providerId) {
+  const entry = getProviderEntry(providerId);
+  if (!entry || !entry.models || typeof entry.models !== 'object') return [];
+  const seen = {};
+  const rows = [];
+  PRESET_USE_TYPE_ORDER.forEach(function(ut) {
+    listProviderModelsGrouped(providerId, ut).forEach(function(row) {
+      if (seen[row.id]) return;
+      seen[row.id] = true;
+      rows.push({ id: row.id, label: row.label, useType: row.useType });
+    });
   });
   return rows;
 }
@@ -97,7 +166,11 @@ function inferUseTypeForProviderModel(providerId, modelId) {
 
 function presetUseTypeLabel(p) {
   if (!p) return '对话';
-  const ut = p.use_type_label || PRESET_USE_TYPE_LABELS[inferPresetUseType(p)] || inferPresetUseType(p);
+  var caps = presetCapabilities(p);
+  if (caps.length > 1) {
+    return caps.map(function(c) { return PRESET_USE_TYPE_LABELS[c] || c; }).join(' / ');
+  }
+  var ut = p.use_type_label || PRESET_USE_TYPE_LABELS[inferPresetUseType(p)] || inferPresetUseType(p);
   return ut || '对话';
 }
 

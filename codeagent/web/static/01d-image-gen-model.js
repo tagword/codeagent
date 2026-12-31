@@ -27,7 +27,7 @@ async function refreshImageGenModelSelect() {
     const r = await fetch('/api/ui/llm/presets');
     if (!r.ok) return;
     const j = await r.json();
-    const presets = (j.presets || []).filter(function(p) { return p.supports_image_gen === true; });
+    const presets = (j.presets || []).filter(function(p) { return (typeof presetSupportsCapability === 'function') ? presetSupportsCapability(p, 'image') : p.supports_image_gen === true; });
     window._imageGenPresetsCache = presets;
     const cur = getSelectedImageGenModel();
     sel.innerHTML = '';
