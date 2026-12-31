@@ -71,6 +71,26 @@ def _discover_agent_ids(project_root: Path | None = None) -> list[str]:
     return ids
 
 
+def _agent_description(agent_id: str) -> str:
+    """Best-effort one-line description from persona/identity.md (skip markdown headings)."""
+    try:
+        from seed.core.paths import agent_home
+
+        p = agent_home(agent_id) / "persona" / "identity.md"
+        if not p.is_file():
+            return ""
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            t = line.strip()
+            if not t or t.startswith("#"):
+                continue
+            t = t.replace("**", "").replace("`", "").strip()
+            if t:
+                return t[:160]
+    except Exception:  # noqa: BLE001 — description is best-effort
+        return ""
+    return ""
+
+
 def register_disk_agents(
     *,
     agent_ids: list[str] | None = None,
@@ -108,7 +128,11 @@ def register_disk_agents(
         try:
             handle = AgentHandle(
                 agent=LLMWorkerHandle(agent_id=aid, project_id=project_id),
-                metadata={"source": "disk-bootstrap", "agent_id": aid},
+                metadata={
+                    "source": "disk-bootstrap",
+                    "agent_id": aid,
+                    "description": _agent_description(aid),
+                },
             )
             AgentRegistry.register(aid, handle)
             registered.append(aid)

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.23 (2026-12-31)
+
+### 过程观测：per-call trace + 上下文预算读数 + agent description
+
+- **per-call trace**：`session_message` 调用的过程事件写到
+  `agents/<id>/session_calls/traces/<call_id>.jsonl`（run_started / tool_start(工具名, 轮次) /
+  context_usage / context_compact / finished(status, rounds, total_tokens, duration_ms)），
+  每次调用上限 300 条（`MAX_TRACE_LINES`）
+- **上下文预算读数**：`session_list` 每行新增 `context_tokens`（prompt/peak 较大值）、
+  `context_limit`、`context_pct`、`compact_min_tokens` —— 一眼看出会话的上下文占用率
+- **`list_agents` description**：磁盘注册的 agent 从 `persona/identity.md` 首行（跳过 markdown 标题）
+  提取一句话描述填入 `AgentHandle.metadata["description"]`
+- 依赖下限：`seed-toolbox[code]>=1.0.16`
+
 ## 1.2.22 (2026-12-31)
 
 ### 会话间消息最小闭环：结果契约 + 幂等 key

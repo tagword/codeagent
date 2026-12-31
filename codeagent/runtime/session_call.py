@@ -59,6 +59,7 @@ MAX_CONCURRENT_PER_AGENT = 2  # 每 agent 同时 running 的 session call 上限
 MAX_STORED_RECORDS = 200      # 已完成调用记录保留条数（内存 LRU）
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
 MAX_IDEMPOTENCY_KEY_CHARS = 128
+MAX_TRACE_LINES = 300         # 每次调用最多记录多少条 trace 事件
 CONTRACT_MODES = ("default", "none")
 CONTRACT_FIELDS = ("files_changed", "verified", "artifacts", "unfinished")
 CONTRACT_BLOCK = (
@@ -102,6 +103,7 @@ class CallRecord:
     contract_ok: bool = False
     contract_error: str = ""
     idempotent_replay: bool = False
+    trace_lines: int = 0
     task: asyncio.Task | None = None
     done_event: asyncio.Event | None = None
 
@@ -261,6 +263,13 @@ def list_sessions(
         preview = str(r.get("preview") or "")[:120]
         if q and q not in (title + " " + preview).lower():
             continue
+        cu = r.get("context_usage") or {}
+        ctx_tokens = 0
+        ctx_limit = 0
+        if isinstance(cu, dict):
+            ctx_tokens = max(int(cu.get("prompt_tokens") or 0), int(cu.get("peak_prompt_tokens") or 0))
+            ctx_limit = int(cu.get("context_limit") or 0)
+        ctx_pct = round(ctx_tokens / ctx_limit * 100, 1) if ctx_limit > 0 else None
         out.append({
             "project_id": rpid,
             "project_name": names.get(rpid or UNASSIGNED, "未分类" if not rpid else ""),
@@ -270,6 +279,10 @@ def list_sessions(
             "message_count": int(r.get("message_count") or 0),
             "busy": _is_running(_memkey(agent_id, sid, rpid)),
             "preview": preview,
+            "context_tokens": ctx_tokens,
+            "context_limit": ctx_limit,
+            "context_pct": ctx_pct,
+            "compact_min_tokens": int((cu or {}).get("compact_min_tokens") or 0) if isinstance(cu, dict) else 0,
         })
         if len(out) >= lim:
             break
@@ -513,6 +526,27 @@ def _audit(rec: CallRecord) -> None:
         logger.debug("session call audit log failed", exc_info=True)
 
 
+def _traces_dir(agent_id: str) -> Path:
+    from seed.core.paths import agent_home
+
+    d = agent_home(agent_id) / "session_calls" / "traces"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _trace_append(rec: CallRecord, kind: str, **fields: Any) -> None:
+    """追一条 per-call trace 事件到 session_calls/traces/<call_id>.jsonl（有上限）。"""
+    try:
+        if rec.trace_lines >= MAX_TRACE_LINES:
+            return
+        row = {"ts": _now_iso(), "type": kind, **fields}
+        with (_traces_dir(rec.agent_id) / f"{rec.call_id}.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        rec.trace_lines += 1
+    except Exception:  # noqa: BLE001
+        logger.debug("session call trace append failed", exc_info=True)
+
+
 def _trim_records() -> None:
     if len(SESSION_CALLS) <= MAX_STORED_RECORDS + 20:
         return
@@ -540,6 +574,7 @@ def _update_progress(rec: CallRecord, payload: dict[str, Any]) -> None:
         p = rec.progress
         if t == "run_started":
             p["phase"] = "running"
+            _trace_append(rec, "run_started")
         elif t == "text_delta":
             txt = payload.get("text")
             if isinstance(txt, str) and txt:
@@ -551,10 +586,15 @@ def _update_progress(rec: CallRecord, payload: dict[str, Any]) -> None:
             if tool:
                 p["last_tool"] = tool
                 p["tool_calls"] = int(p.get("tool_calls") or 0) + 1
+                _trace_append(rec, "tool_start", tool=tool, round=p.get("rounds"))
         elif t in ("context_usage", "context_compact"):
             n = payload.get("rounds")
             if isinstance(n, int) and n >= 0:
                 p["rounds"] = n
+            _trace_append(
+                rec, t, rounds=n if isinstance(n, int) else None,
+                prompt_tokens=payload.get("prompt_tokens") or payload.get("tokens"),
+            )
         p["updated_at"] = _now_iso()
     except Exception:  # noqa: BLE001
         logger.debug("update progress failed", exc_info=True)
@@ -825,6 +865,11 @@ async def call_session(
         if rec.done_event is not None:
             rec.done_event.set()
         _trim_records()
+        _trace_append(
+            rec, "finished", status=rec.status, rounds=rec.rounds,
+            total_tokens=int(rec.usage.get("total_tokens") or 0),
+            duration_ms=rec.duration_ms, error=(rec.error or "")[:200],
+        )
         _audit(rec)
 
     _t0 = time.monotonic()
