@@ -439,8 +439,8 @@ def build_projects_routes(project_root: Path) -> list[Route]:
         pid = (request.query_params.get("project_id") or "").strip()
         aid = (request.query_params.get("agent_id") or "").strip() or _default_agent_id()
         sid = (request.query_params.get("session_id") or "").strip()
-        if not pid or pid == _UNASSIGNED_PROJECT_ID:
-            return JSONResponse({"todos": []})
+        # 未分类会话的 todo 落在 __unassigned__ 桶（与 state 工具口径一致），照常返回
+        pid = pid or _UNASSIGNED_PROJECT_ID
         rows = list_todos(aid, pid, session_id=sid or None)
         return JSONResponse({"todos": rows})
 

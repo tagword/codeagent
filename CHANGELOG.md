@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.29 (2026-12-31)
+
+- **fix(todo)：未分类会话待办可见**
+  - WebUI `api_projects_todos_list` 不再对未分类返回空列表，改查 `__unassigned__` 桶
+  - `auto_continue.get_pending_todos` 不再因 project_id 为空提前返回空，未分类会话的待办也能驱动续跑
+
 ## 1.2.28 (2026-12-31)
 
 - **修复运行时提示里的路径基准用错根目录**（`$AGENT_STATE` / `$DOCS` / `$SCRIPTS` 等）

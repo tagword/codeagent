@@ -135,12 +135,11 @@ def get_pending_todos(
     Returns:
         PendingSummary（永不抛异常）
     """
-    if not project_id:
-        return PendingSummary()
     try:
-        from seed.core.proj_todos import list_todos
+        from seed.core.proj_todos import UNASSIGNED_PROJECT_ID, list_todos
 
-        pid = resolve_project_id(agent_id, project_id)
+        pid = resolve_project_id(agent_id, project_id) if project_id else ""
+        pid = pid or UNASSIGNED_PROJECT_ID
         # 不传 session_id：待办是项目级的，跨会话/跨轮次都应可见。
         items = list_todos(agent_id, pid) or []
         pending = [
