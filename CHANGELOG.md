@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.31 (2026-12-31)
+
+- **chore(lint)：ruff 基线 8 → 0（无行为变更）**
+  - `packaging/package_launcher.py` / `prepare_bundle_tools.py`：`contextlib.suppress`、去掉未用变量、
+    去掉空 f-string、`open(devnull)` 保留打开态并加 noqa；`tests/test_voice_mode.py` import 排序
+
 ## 1.2.30 (2026-12-31)
 
 - **fix(compact)：工具循环前不再 strip 临时字段**（`_source_idx`、`_auto_continue_nudge`）

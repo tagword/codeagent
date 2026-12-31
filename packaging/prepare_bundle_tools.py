@@ -13,6 +13,7 @@ Run automatically from build_mac_dmg.sh before PyInstaller.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import shutil
@@ -30,10 +31,8 @@ from pathlib import Path
 # UnicodeEncodeError 崩溃（mac 默认 UTF-8 无此问题）。强制 UTF-8 + 容错。
 if sys.platform == "win32":
     for _stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, ValueError):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build" / "bundle-tools"
@@ -92,10 +91,8 @@ def _download_with_timeout(url: str, dest: Path, *, timeout: float = 600.0) -> N
         # 给底层 socket 设置读超时：resp.read(chunk) 在数据停滞时也会超时
         sock = resp.fp.raw._sock if hasattr(resp, "fp") and hasattr(resp.fp, "raw") else None
         if sock is not None:
-            try:
+            with contextlib.suppress(Exception):
                 sock.settimeout(timeout)
-            except Exception:
-                pass
         total = resp.headers.get("Content-Length")
         try:
             total_n = int(total) if total else 0
@@ -105,7 +102,6 @@ def _download_with_timeout(url: str, dest: Path, *, timeout: float = 600.0) -> N
         got = 0
         last_report = 0
         last_at = time.monotonic()
-        started = last_at
         with open(dest, "wb") as out:
             while True:
                 chunk = resp.read(64 * 1024)
@@ -536,7 +532,7 @@ def _bundle_node() -> None:
         dest = BIN / "eslint"
         if dest.exists() or dest.is_symlink():
             dest.unlink()
-        dest.symlink_to(f"../npm-global/bin/eslint")
+        dest.symlink_to("../npm-global/bin/eslint")
         print("  ✓ eslint")
 
 

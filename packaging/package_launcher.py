@@ -4,6 +4,7 @@ CodeAgent 启动器
 macOS → .app 菜单栏图标 (rumps)
 Windows / Linux → 系统托盘图标 (pystray) / 无托盘后台保活（保底）
 """
+import contextlib
 import os
 import sys
 import tempfile
@@ -130,10 +131,8 @@ def _run_tray() -> None:
 def _run_background() -> None:
     """纯后台保活（pystray 不可用时的保底方案）。"""
     _keep_alive = threading.Event()
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         _keep_alive.wait()
-    except KeyboardInterrupt:
-        pass
 
 
 # ═══════════════════════════════════════════════════════
@@ -151,9 +150,9 @@ def _run_server() -> None:
     # PyInstaller GUI 模式 (console=False) → sys.stdout/sys.stderr = None
     # uvicorn 初始化日志时调用 stream.isatty() 会崩溃，需提前修补
     if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - 进程生命周期内保持打开
     if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
     try:
         from codeagent.server import main as server_main

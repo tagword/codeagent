@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import inspect
 
-from codeagent.server import chat_turn as ct
 from codeagent.server import app_factory as af
+from codeagent.server import chat_turn as ct
 
 
 def test_voice_suffix_asks_for_spoken_style():
