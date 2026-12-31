@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.22 (2026-12-31)
+
+### 会话间消息最小闭环：结果契约 + 幂等 key
+
+- **结果契约**（`result_contract="default"`）：注入目标的消息末尾附 `[结果契约]`，
+  要求回复以四字段 JSON 块结尾 `{files_changed, verified, artifacts, unfinished}`；
+  契约从**完整回复**解析（reply 截断前）→ payload 新增 `structured` / `contract_ok` / `contract_error`
+- **幂等 key**（`idempotency_key`）：同 key 同目标不重复执行——还在跑就续等，跑完直接复用结果
+  （`idempotent_replay=true`）；同 key 换目标 → `rejected / idempotency_conflict`
+- 防环/深度（`MAX_DEPTH=2` + `session_call_chain`）已有，本轮补测试覆盖说明
+- 依赖下限：`seed-kernel>=1.0.29`、`seed-toolbox>=1.0.15`
+
 ## 1.2.21 (2026-12-31)
 
 ### 自主新建项目与会话（project_create / session_create）

@@ -58,6 +58,17 @@ MAX_DEPTH = 2                 # 允许 A→B→C，禁止再往下
 MAX_CONCURRENT_PER_AGENT = 2  # 每 agent 同时 running 的 session call 上限
 MAX_STORED_RECORDS = 200      # 已完成调用记录保留条数（内存 LRU）
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
+MAX_IDEMPOTENCY_KEY_CHARS = 128
+CONTRACT_MODES = ("default", "none")
+CONTRACT_FIELDS = ("files_changed", "verified", "artifacts", "unfinished")
+CONTRACT_BLOCK = (
+    "\n\n[结果契约] 回复的最后必须附一个 ```json 代码块，恰好包含这四个字段：\n"
+    '{"files_changed": ["改动/新建的文件路径"], "verified": true, '
+    '"artifacts": ["产物路径（日志/截图/报告）"], "unfinished": ["未完成事项"]}\n'
+    "verified 是 boolean（是否已自测/验收通过）；没有的内容给空数组 / false；"
+    "字段缺失会被判为契约不满足。\n"
+)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL)
 
 
 @dataclass
@@ -85,12 +96,19 @@ class CallRecord:
     created_at: str = ""
     target_mkey: str = ""
     progress: dict[str, Any] = field(default_factory=dict)
+    idempotency_key: str = ""
+    contract: str = ""
+    structured: dict[str, Any] | None = None
+    contract_ok: bool = False
+    contract_error: str = ""
+    idempotent_replay: bool = False
     task: asyncio.Task | None = None
     done_event: asyncio.Event | None = None
 
 
 SESSION_CALLS: OrderedDict[str, CallRecord] = OrderedDict()
 ACTIVE_CALLS_BY_TARGET: dict[str, str] = {}
+IDEMPOTENCY_INDEX: dict[tuple[str, str], str] = {}
 
 
 # ── 小工具 ─────────────────────────────────────────────
@@ -136,6 +154,7 @@ def reset_session_calls() -> None:
     """测试辅助：清空进程内调用登记。"""
     SESSION_CALLS.clear()
     ACTIVE_CALLS_BY_TARGET.clear()
+    IDEMPOTENCY_INDEX.clear()
 
 
 # ── 会话定位 ───────────────────────────────────────────
@@ -335,6 +354,57 @@ def create_session(
 # ── 结果组装 ───────────────────────────────────────────
 
 
+def _as_str_list(value: Any, *, limit: int = 50) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (list, tuple, set)):
+        return [str(v).strip() for v in list(value)[:limit] if str(v).strip()]
+    return [str(value)]
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "y", "passed", "ok", "是", "通过")
+
+
+def _parse_contract(reply: str) -> tuple[dict[str, Any] | None, bool, str]:
+    """从回复里解析结果契约 JSON 块 → (structured, contract_ok, contract_error)。"""
+    text = str(reply or "")
+    if not text.strip():
+        return None, False, "no_reply"
+    obj: dict[str, Any] | None = None
+    for raw in reversed(_JSON_FENCE_RE.findall(text)):
+        try:
+            cand = json.loads(raw.strip())
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(cand, dict):
+            obj = cand
+            break
+    if obj is None:
+        try:
+            cand = json.loads(text.strip())
+        except Exception:  # noqa: BLE001
+            cand = None
+        if isinstance(cand, dict):
+            obj = cand
+    if obj is None:
+        return None, False, "no_json_block"
+    missing = [k for k in CONTRACT_FIELDS if k not in obj]
+    structured = {
+        "files_changed": _as_str_list(obj.get("files_changed")),
+        "verified": _as_bool(obj.get("verified")),
+        "artifacts": _as_str_list(obj.get("artifacts")),
+        "unfinished": _as_str_list(obj.get("unfinished")),
+    }
+    if missing:
+        return structured, False, "missing_fields: " + ",".join(missing)
+    return structured, True, ""
+
+
 def _result_payload(
     rec: CallRecord,
     *,
@@ -367,6 +437,11 @@ def _result_payload(
         "usage": dict(rec.usage),
         "duration_ms": int(rec.duration_ms),
         "progress": dict(rec.progress) if alive else None,
+        "structured": dict(rec.structured) if isinstance(rec.structured, dict) else None,
+        "contract_ok": bool(rec.contract_ok),
+        "contract_error": rec.contract_error,
+        "idempotency_key": rec.idempotency_key,
+        "idempotent_replay": bool(rec.idempotent_replay),
     }
 
 
@@ -387,6 +462,9 @@ def _apply_turn_result(rec: CallRecord, res: Any) -> None:
     rec.status = "cancelled" if res.get("cancelled") else "done"
     reply = str(res.get("reply") or "")
     rec.truncated = len(reply) > MAX_REPLY_CHARS
+    if rec.contract != "none":
+        # 契约从**完整回复**里解析（截断可能把尾部 json 块切掉）
+        rec.structured, rec.contract_ok, rec.contract_error = _parse_contract(reply)
     rec.reply = reply[:MAX_REPLY_CHARS]
     rec.tools_used = [str(t) for t in (res.get("tools_used") or [])][:64]
     usage = res.get("token_usage") or {}
@@ -552,6 +630,27 @@ async def _stop_inner(rec: CallRecord, *, wait_s: float = 5.0) -> None:
             await asyncio.wait({task}, timeout=2.0)
 
 
+async def _replay_existing(rec: CallRecord, wait_s: int) -> dict[str, Any]:
+    """幂等重放：同 key 的既有调用——还在跑就续等，跑完就直接复用结果。"""
+    task = rec.task
+    if task is not None and not task.done() and wait_s > 0:
+        with contextlib.suppress(Exception):
+            await asyncio.wait({task}, timeout=wait_s)
+    alive = rec.status == "running" and task is not None and not task.done()
+    if alive:
+        status_override = "timeout" if wait_s > 0 else "running"
+        payload = _result_payload(rec, status_override=status_override, include_reply=False)
+        payload["idempotent_replay"] = True
+        if wait_s > 0:
+            payload["error"] = payload["error"] or (
+                f"still running after {wait_s}s; call session_status with call_id to wait/fetch"
+            )
+        return payload
+    payload = _result_payload(rec)
+    payload["idempotent_replay"] = True
+    return payload
+
+
 # ── 核心：call_session ─────────────────────────────────
 
 
@@ -567,6 +666,8 @@ async def call_session(
     max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
     on_timeout: str = "keep",
     busy_policy: str = "reject",
+    idempotency_key: str = "",
+    result_contract: str = "default",
     broadcast_fn: Callable[..., Awaitable[None]] | None = None,
     run_turn: Callable[..., Awaitable[dict]] | None = None,
 ) -> dict[str, Any]:
@@ -591,10 +692,28 @@ async def call_session(
         return _reject("empty_message")
     if len(msg) > MAX_MESSAGE_CHARS:
         return _reject("message_too_long", detail=f"len={len(msg)} > {MAX_MESSAGE_CHARS}")
+    ikey = str(idempotency_key or "").strip()
+    if ikey and (len(ikey) > MAX_IDEMPOTENCY_KEY_CHARS or not SESSION_ID_RE.match(ikey)):
+        return _reject("invalid_idempotency_key", detail="1..128 chars of [A-Za-z0-9_.:-]")
+    contract = str(result_contract or "default").strip().lower() or "default"
+    if contract not in CONTRACT_MODES:
+        return _reject("invalid_result_contract", detail="use 'default' or 'none'")
     wait_s = _int_clamp(wait_seconds, DEFAULT_WAIT_SECONDS, 0, MAX_WAIT_SECONDS)
     rounds_budget = _int_clamp(max_tool_rounds, DEFAULT_TOOL_ROUNDS, 1, MAX_TOOL_ROUNDS_LIMIT)
     timeout_action = "cancel" if str(on_timeout or "").strip().lower() == "cancel" else "keep"
     _ = busy_policy  # v1 仅 reject（忙 → busy），保留参数位
+
+    # ── 幂等 key：同 key 同目标不重复执行 ──
+    if ikey:
+        prior = SESSION_CALLS.get(IDEMPOTENCY_INDEX.get((agent_id, ikey), ""))
+        if prior is not None:
+            if (prior.target_pid, prior.target_sid) != (target_pid, target_sid):
+                return _reject(
+                    "idempotency_conflict",
+                    detail="idempotency_key already used for another target session",
+                    call_id=prior.call_id,
+                )
+            return await _replay_existing(prior, wait_s)
 
     # ── 防环 / 深度 ──
     caller = (agent_id, caller_pid, caller_sid)
@@ -652,10 +771,14 @@ async def call_session(
         created_at=_now_iso(),
         target_mkey=target_mkey,
         progress={"phase": "queued", "updated_at": _now_iso()},
+        idempotency_key=ikey,
+        contract=contract,
     )
     rec.done_event = asyncio.Event()
     SESSION_CALLS[call_id] = rec
     ACTIVE_CALLS_BY_TARGET[target_mkey] = call_id
+    if ikey:
+        IDEMPOTENCY_INDEX[(agent_id, ikey)] = call_id
 
     # ── 注入到目标会话的 user 消息 ──
     names = _project_names(agent_id)
@@ -666,6 +789,8 @@ async def call_session(
         "发起方正在等待你的最终回复；请完成下面请求，并用简洁结论作为回复：\n\n"
         f"{msg}"
     )
+    if contract == "default":
+        marked += CONTRACT_BLOCK
     user_msg: dict[str, Any] = {
         "role": "user",
         "content": marked,

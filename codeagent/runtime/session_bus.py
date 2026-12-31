@@ -84,6 +84,8 @@ class CodeAgentSessionBus:
         max_tool_rounds: int = 12,
         on_timeout: str = "keep",
         busy_policy: str = "reject",
+        idempotency_key: str = "",
+        result_contract: str = "default",
     ) -> dict[str, Any]:
         if session_calls_disabled():
             return {"status": "rejected", "error": "session_calls_disabled", "call_id": ""}
@@ -101,6 +103,8 @@ class CodeAgentSessionBus:
             max_tool_rounds=max_tool_rounds,
             on_timeout=on_timeout,
             busy_policy=busy_policy,
+            idempotency_key=idempotency_key,
+            result_contract=result_contract,
             broadcast_fn=self._broadcast if self._broadcast_fn is not None else None,
             run_turn=self._run_turn,
         )

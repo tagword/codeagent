@@ -594,11 +594,12 @@ async def test_create_project_and_session_tools(monkeypatch, sessions_by_project
     import re
     from pathlib import Path
 
+    from seed_tools import session_tools as st
+
     import seed.core.llm_sess as ls
     import seed.core.proj_reg as pr
     from seed.core.agent_context import reset_active_chat_ctx, set_active_chat_ctx
     from seed.integrations.session_bus import register_session_bus
-    from seed_tools import session_tools as st
 
     created: dict = {}
 
@@ -664,9 +665,10 @@ async def test_create_project_and_session_tools(monkeypatch, sessions_by_project
 
 @pytest.mark.asyncio
 async def test_create_tools_reject_without_ctx_or_bus(sessions_by_project):
+    from seed_tools import session_tools as st
+
     from seed.core.agent_context import reset_active_chat_ctx, set_active_chat_ctx
     from seed.integrations.session_bus import register_session_bus
-    from seed_tools import session_tools as st
 
     out = json.loads(await st.project_create("x"))
     assert out["status"] == "rejected" and out["error"] == "no_active_chat_ctx"
@@ -681,4 +683,175 @@ async def test_create_tools_reject_without_ctx_or_bus(sessions_by_project):
         out = json.loads(await st.session_create())
         assert out["error"] == "session_bus_unavailable"
     finally:
+        reset_active_chat_ctx(tok)
+
+
+# ── 结果契约 / 幂等 key ────────────────────────────────
+
+
+def _contract_reply(body: str, payload: dict | None = None) -> str:
+    if payload is None:
+        payload = {
+            "files_changed": ["a.py"],
+            "verified": True,
+            "artifacts": ["logs/x.log"],
+            "unfinished": ["补测试"],
+        }
+    return body + "\n\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+
+@pytest.mark.asyncio
+async def test_call_contract_injected_and_parsed(sessions_by_project):
+    seen: dict = {}
+
+    async def _run(**kw):
+        seen.update(kw)
+        return {"reply": _contract_reply("做完了"), "tools_used": ["file_edit"], "stopped_reason": "no_tool_calls"}
+
+    res = await sc.call_session(**_call_kwargs(run_turn=_run))
+    assert res["status"] == "done"
+    assert res["contract_ok"] is True and res["contract_error"] == ""
+    assert res["structured"] == {
+        "files_changed": ["a.py"],
+        "verified": True,
+        "artifacts": ["logs/x.log"],
+        "unfinished": ["补测试"],
+    }
+    assert "[结果契约]" in seen["user_msg"]["content"]
+
+
+@pytest.mark.asyncio
+async def test_call_contract_missing_fields_and_none_mode(sessions_by_project):
+    seen: dict = {}
+
+    async def _run(**kw):
+        seen.update(kw)
+        return {
+            "reply": _contract_reply("做完了", {"files_changed": ["a.py"]}),
+            "stopped_reason": "no_tool_calls",
+        }
+
+    res = await sc.call_session(**_call_kwargs(run_turn=_run))
+    assert res["contract_ok"] is False
+    assert res["contract_error"] == "missing_fields: verified,artifacts,unfinished"
+    assert res["structured"] == {
+        "files_changed": ["a.py"],
+        "verified": False,
+        "artifacts": [],
+        "unfinished": [],
+    }
+
+    res2 = await sc.call_session(
+        **_call_kwargs(session_id="s-a2", run_turn=_run, result_contract="none")
+    )
+    assert res2["structured"] is None and res2["contract_ok"] is False
+    assert "[结果契约]" not in seen["user_msg"]["content"]
+
+
+@pytest.mark.asyncio
+async def test_call_contract_no_json_block(sessions_by_project):
+    async def _run(**kw):
+        return {"reply": "就是一段自然语言", "stopped_reason": "no_tool_calls"}
+
+    res = await sc.call_session(**_call_kwargs(run_turn=_run))
+    assert res["structured"] is None
+    assert res["contract_ok"] is False and res["contract_error"] == "no_json_block"
+
+
+@pytest.mark.asyncio
+async def test_call_contract_parsed_from_full_reply_before_truncation(sessions_by_project):
+    async def _run(**kw):
+        return {"reply": "长" * 9000 + "\n" + _contract_reply(""), "stopped_reason": "no_tool_calls"}
+
+    res = await sc.call_session(**_call_kwargs(run_turn=_run))
+    assert res["truncated"] is True and len(res["reply"]) == sc.MAX_REPLY_CHARS
+    assert res["contract_ok"] is True
+    assert res["structured"]["verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_replays_finished_call(sessions_by_project):
+    calls = {"n": 0}
+
+    async def _run(**kw):
+        calls["n"] += 1
+        return {"reply": "只跑一次", "stopped_reason": "no_tool_calls"}
+
+    first = await sc.call_session(**_call_kwargs(run_turn=_run, idempotency_key="task-1"))
+    assert first["status"] == "done" and first["idempotent_replay"] is False
+    again = await sc.call_session(**_call_kwargs(run_turn=_run, idempotency_key="task-1"))
+    assert calls["n"] == 1
+    assert again["call_id"] == first["call_id"]
+    assert again["status"] == "done" and again["reply"] == "只跑一次"
+    assert again["idempotent_replay"] is True
+
+    conflict = await sc.call_session(**_call_kwargs(session_id="s-a2", run_turn=_run, idempotency_key="task-1"))
+    assert conflict["status"] == "rejected" and conflict["error"] == "idempotency_conflict"
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_joins_running_call(sessions_by_project):
+    gate = asyncio.Event()
+    calls = {"n": 0}
+
+    async def _run(**kw):
+        calls["n"] += 1
+        await gate.wait()
+        return {"reply": "后台完成", "stopped_reason": "no_tool_calls"}
+
+    r1 = await sc.call_session(**_call_kwargs(wait_seconds=0, run_turn=_run, idempotency_key="k-run"))
+    assert r1["status"] == "running"
+    await asyncio.sleep(0.01)  # 让内层 turn 真正跑起来
+    assert calls["n"] == 1
+    r2 = await sc.call_session(**_call_kwargs(wait_seconds=0, run_turn=_run, idempotency_key="k-run"))
+    assert r2["call_id"] == r1["call_id"] and r2["status"] == "running"
+    assert r2["idempotent_replay"] is True
+    assert calls["n"] == 1
+
+    gate.set()
+    r3 = await sc.call_session(**_call_kwargs(wait_seconds=3, run_turn=_run, idempotency_key="k-run"))
+    assert r3["status"] == "done" and r3["reply"] == "后台完成"
+    assert r3["idempotent_replay"] is True and calls["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_and_contract_validation(sessions_by_project):
+    async def _run(**kw):
+        return {"reply": "ok", "stopped_reason": "no_tool_calls"}
+
+    bad_key = await sc.call_session(**_call_kwargs(run_turn=_run, idempotency_key="has space!"))
+    assert bad_key["status"] == "rejected" and bad_key["error"] == "invalid_idempotency_key"
+    bad_contract = await sc.call_session(**_call_kwargs(run_turn=_run, result_contract="weird"))
+    assert bad_contract["status"] == "rejected" and bad_contract["error"] == "invalid_result_contract"
+
+
+@pytest.mark.asyncio
+async def test_tool_passes_idempotency_and_contract(sessions_by_project):
+    from seed_tools import session_tools as st
+
+    from seed.core.agent_context import reset_active_chat_ctx, set_active_chat_ctx
+    from seed.integrations.session_bus import register_session_bus
+
+    calls = {"n": 0}
+
+    async def _run(**kw):
+        calls["n"] += 1
+        return {"reply": _contract_reply("ok"), "stopped_reason": "no_tool_calls"}
+
+    bus = CodeAgentSessionBus(run_turn=_run)
+    register_session_bus(bus)
+    tok = set_active_chat_ctx("default", "proj-b", "s-b1")
+    try:
+        a = json.loads(
+            await st.session_message("proj-a", "s-a1", "干活", wait_seconds=5, idempotency_key="tool-key-1")
+        )
+        b = json.loads(
+            await st.session_message("proj-a", "s-a1", "干活", wait_seconds=5, idempotency_key="tool-key-1")
+        )
+        assert a["status"] == "done" and a["contract_ok"] is True
+        assert a["structured"]["files_changed"] == ["a.py"]
+        assert b["call_id"] == a["call_id"] and b["idempotent_replay"] is True
+        assert calls["n"] == 1
+    finally:
+        register_session_bus(None)
         reset_active_chat_ctx(tok)
