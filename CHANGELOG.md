@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.24 (2026-12-31)
+
+### 会话归档 + 调用完成通知
+
+- **会话归档**：`session_list` 新增 `include_archived` 参数（默认隐藏已归档，行内带 `archived` 标记）；
+  新增 `archive_session` runtime 方法（软删除，只改 registry 的 `archived` 标记，历史保留）
+- **调用完成通知（inbox）**：`session_message` 每次结束（done/error/timeout/cancelled）向发起方会话写一条
+  `agents/<id>/session_calls/inbox/<caller_session_id>.jsonl`（call_id/target/status/rounds/total_tokens/
+  duration_ms/reply_preview，上限 200 行），用 `session_inbox` 工具读取（替代记 call_id 轮询）
+- 依赖下限：`seed-toolbox[code]>=1.0.17`
+
 ## 1.2.23 (2026-12-31)
 
 ### 过程观测：per-call trace + 上下文预算读数 + agent description

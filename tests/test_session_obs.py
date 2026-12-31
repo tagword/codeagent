@@ -52,3 +52,52 @@ def test_agent_description_from_identity(tmp_path, monkeypatch):
     assert desc == "你是谁：调度者 Agent — 派活方"
     monkeypatch.setattr(sp, "agent_home", lambda aid: Path(tmp_path / "nope"))
     assert agent_bootstrap._agent_description("default") == ""
+
+
+def test_list_sessions_hides_archived_by_default(monkeypatch):
+    fake_rows = [
+        {"session_id": "s1", "project_id": "p1", "display_title": "live", "updated_at": "1",
+         "message_count": 1, "preview": "", "archived": False},
+        {"session_id": "s2", "project_id": "p1", "display_title": "old", "updated_at": "2",
+         "message_count": 1, "preview": "", "archived": True},
+    ]
+    import seed.core.llm_sess as ls
+    monkeypatch.setattr(ls, "list_stored_sessions_meta", lambda **kwargs: fake_rows)
+    monkeypatch.setattr(sc, "_project_names", lambda agent_id: {"p1": "P1"})
+
+    out = sc.list_sessions(("default", "", "me"), project_id="p1", limit=10)
+    assert [r["session_id"] for r in out["sessions"]] == ["s1"]
+    assert out["sessions"][0]["archived"] is False
+
+    out2 = sc.list_sessions(("default", "", "me"), project_id="p1", limit=10, include_archived=True)
+    assert [r["session_id"] for r in out2["sessions"]] == ["s1", "s2"]
+    assert out2["sessions"][1]["archived"] is True
+
+
+def test_archive_session_calls_registry(monkeypatch):
+    calls = []
+    import seed.core.proj_reg as pr
+    monkeypatch.setattr(pr, "archive_session", lambda aid, pid, sid: calls.append(("arch", aid, pid, sid)) or True)
+    monkeypatch.setattr(pr, "unarchive_session", lambda aid, pid, sid: calls.append(("unarch", aid, pid, sid)) or True)
+
+    out = sc.archive_session(("default", "p1", "me"), session_id="s2", archived=True)
+    assert out["status"] == "ok" and out["found"] is True and out["project_id"] == "p1"
+    assert calls[-1] == ("arch", "default", "p1", "s2")
+
+    out2 = sc.archive_session(("default", "p1", "me"), session_id="s2", archived=False)
+    assert out2["archived"] is False and calls[-1][0] == "unarch"
+
+    bad = sc.archive_session(("default", "p1", "me"), session_id="../x")
+    assert bad["status"] == "rejected" and bad["error"] == "invalid_session_id"
+
+
+def test_notify_caller_writes_inbox(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "_inbox_dir", lambda agent_id: tmp_path)
+    rec = sc.CallRecord(call_id="sc-abcd1234", agent_id="default", caller_pid="p1", caller_sid="s1",
+                        target_pid="p1", target_sid="s2", status="done", rounds=2,
+                        usage={"total_tokens": 321}, duration_ms=99, reply="ok")
+    sc._notify_caller(rec)
+    import json
+    rows = [json.loads(x) for x in (tmp_path / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1 and rows[0]["call_id"] == "sc-abcd1234"
+    assert rows[0]["status"] == "done" and rows[0]["total_tokens"] == 321

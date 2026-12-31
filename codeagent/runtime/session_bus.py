@@ -46,10 +46,29 @@ class CodeAgentSessionBus:
         project_id: str = "",
         query: str = "",
         limit: int = 30,
+        include_archived: bool = False,
     ) -> dict[str, Any]:
         from codeagent.runtime.session_call import list_sessions
 
-        return list_sessions(caller, project_id=project_id, query=query, limit=limit)
+        return list_sessions(
+            caller,
+            project_id=project_id,
+            query=query,
+            limit=limit,
+            include_archived=include_archived,
+        )
+
+    def archive_session(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        session_id: str,
+        project_id: str = "",
+        archived: bool = True,
+    ) -> dict[str, Any]:
+        from codeagent.runtime.session_call import archive_session
+
+        return archive_session(caller, session_id=session_id, project_id=project_id, archived=archived)
 
     def create_project(
         self,

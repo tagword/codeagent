@@ -229,6 +229,7 @@ def list_sessions(
     project_id: str = "",
     query: str = "",
     limit: int = 30,
+    include_archived: bool = False,
 ) -> dict[str, Any]:
     """列出会话（只读，不加载历史）。"""
     agent_id = (caller[0] if caller else "").strip() or "default"
@@ -263,6 +264,9 @@ def list_sessions(
         preview = str(r.get("preview") or "")[:120]
         if q and q not in (title + " " + preview).lower():
             continue
+        arch = bool(r.get("archived"))
+        if arch and not include_archived:
+            continue
         cu = r.get("context_usage") or {}
         ctx_tokens = 0
         ctx_limit = 0
@@ -283,6 +287,7 @@ def list_sessions(
             "context_limit": ctx_limit,
             "context_pct": ctx_pct,
             "compact_min_tokens": int((cu or {}).get("compact_min_tokens") or 0) if isinstance(cu, dict) else 0,
+            "archived": arch,
         })
         if len(out) >= lim:
             break
@@ -381,6 +386,37 @@ def _as_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in ("true", "1", "yes", "y", "passed", "ok", "是", "通过")
+
+
+def archive_session(
+    caller: tuple[str, str, str],
+    *,
+    session_id: str,
+    project_id: str = "",
+    archived: bool = True,
+) -> dict[str, Any]:
+    """归档 / 取消归档一个会话（软删除：归档后 session_list 默认不再返回）。"""
+    agent_id = (caller[0] if caller else "").strip() or "default"
+    sid = str(session_id or "").strip()
+    if not sid or not SESSION_ID_RE.match(sid):
+        return {"status": "rejected", "error": "invalid_session_id"}
+    raw_pid = str(project_id or "").strip() or (caller[1] if len(caller) > 1 else "")
+    pid = normalize_session_project_id(raw_pid) or ""
+    if not pid:
+        return {"status": "rejected", "error": "missing_project_id"}
+
+    from seed.core.proj_reg import archive_session as _archive
+    from seed.core.proj_reg import unarchive_session as _unarchive
+
+    fn = _unarchive if not archived else _archive
+    found = bool(fn(agent_id, pid, sid))
+    return {
+        "status": "ok",
+        "session_id": sid,
+        "project_id": pid,
+        "archived": bool(archived),
+        "found": found,
+    }
 
 
 def _parse_contract(reply: str) -> tuple[dict[str, Any] | None, bool, str]:
@@ -524,6 +560,49 @@ def _audit(rec: CallRecord) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001
         logger.debug("session call audit log failed", exc_info=True)
+
+
+MAX_INBOX_ROWS = 200
+
+
+def _inbox_dir(agent_id: str) -> Path:
+    from seed.core.paths import agent_home
+
+    d = agent_home(agent_id) / "session_calls" / "inbox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _notify_caller(rec: CallRecord) -> None:
+    """调用结束 → 给发起方会话写一条完成通知（session_inbox 可读）。"""
+    try:
+        caller_sid = str(rec.caller_sid or "").strip()
+        if not caller_sid or not SESSION_ID_RE.match(caller_sid):
+            return
+        path = _inbox_dir(rec.agent_id) / f"{caller_sid}.jsonl"
+        row = {
+            "ts": _now_iso(),
+            "call_id": rec.call_id,
+            "caller_session_id": caller_sid,
+            "target": {
+                "project_id": rec.target_pid,
+                "session_id": rec.target_sid,
+                "title": rec.target_title,
+            },
+            "status": rec.status,
+            "rounds": rec.rounds,
+            "total_tokens": int(rec.usage.get("total_tokens") or 0),
+            "duration_ms": rec.duration_ms,
+            "error": (rec.error or "")[:200],
+            "reply_preview": (rec.reply or "")[:200],
+        }
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) > MAX_INBOX_ROWS:
+            path.write_text("\n".join(lines[-MAX_INBOX_ROWS:]) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        logger.debug("session call inbox write failed", exc_info=True)
 
 
 def _traces_dir(agent_id: str) -> Path:
@@ -870,6 +949,7 @@ async def call_session(
             total_tokens=int(rec.usage.get("total_tokens") or 0),
             duration_ms=rec.duration_ms, error=(rec.error or "")[:200],
         )
+        _notify_caller(rec)
         _audit(rec)
 
     _t0 = time.monotonic()
