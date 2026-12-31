@@ -119,6 +119,7 @@ class LLMWorker:
                         messages=api_msgs,
                         registry=reg,
                         max_tool_rounds=max_tool_rounds,
+                        on_compact=lambda _cr: persist_compact_summary(chat_sess.messages, _cr),
                     )
                 )
             except Exception:

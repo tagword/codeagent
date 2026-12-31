@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.30 (2026-12-31)
+
+- **fix(compact)：工具循环前不再 strip 临时字段**（`_source_idx`、`_auto_continue_nudge`）
+  - 涉及 Web UI `chat_turn`、CLI `cli/main.py`；否则 mid-loop 压缩找不到持久化锚点、续跑 nudge 会被误判成用户指令
+- **fix(compact)：CLI 与 `runtime/llm_worker` 补齐 `on_compact` 回调** — mid-loop 压缩结果写回 `chat_sess.messages`
+
 ## 1.2.29 (2026-12-31)
 
 - **fix(todo)：未分类会话待办可见**

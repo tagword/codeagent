@@ -605,7 +605,6 @@ def _cmd_chat_llm(args):
         merge_llm_tail_into_full,
         persist_compact_summary,
         run_llm_tool_loop,
-        strip_ephemeral_message_fields,
     )
     from seed.core.llm_exec import LLMError
     from seed.core.llm_presets import llm_executor_from_resolved, resolve_preset
@@ -757,7 +756,6 @@ def _cmd_chat_llm(args):
             persisted_context_usage=_persisted_usage,
         )
         persist_compact_summary(chat_sess.messages, compact_result)
-        strip_ephemeral_message_fields(api_msgs)
         if not isinstance(chat_sess.metadata, dict):
             chat_sess.metadata = {}
         # CLI --project-id 优先；其次回退到会话已存的 project_id。
@@ -791,6 +789,7 @@ def _cmd_chat_llm(args):
                     messages=api_msgs,
                     registry=registry,
                     max_tool_rounds=max_rounds,
+                    on_compact=lambda _cr: persist_compact_summary(chat_sess.messages, _cr),
                 )
             )
             merge_llm_tail_into_full(chat_sess.messages, api_msgs, n_before)

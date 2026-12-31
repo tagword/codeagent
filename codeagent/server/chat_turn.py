@@ -336,7 +336,9 @@ async def run_chat_turn(
             persisted_context_usage=_prev_cu if isinstance(_prev_cu, dict) else None,
         )
         persist_compact_summary(chat_sess.messages, compact_result)
-        strip_ephemeral_message_fields(api_msgs)
+        # 不在此处 strip：`_source_idx` 是 mid-loop 压缩回写持久化历史的锚点，
+        # `_auto_continue_nudge` 是 nudge 识别标记，工具循环内都还要用；
+        # 落盘副本（merge / on_round_persist）各自会 strip。
 
         from codeagent.runtime.compact_state import inject_state_into_system
 
@@ -646,7 +648,6 @@ async def run_chat_turn(
                     )
                     persist_compact_summary(chat_sess.messages, _seg_compact)
                     if _seg_compact:
-                        strip_ephemeral_message_fields(api_msgs)
                         await asyncio.to_thread(
                             inject_state_into_system,
                             api_msgs,
