@@ -51,6 +51,28 @@ class CodeAgentSessionBus:
 
         return list_sessions(caller, project_id=project_id, query=query, limit=limit)
 
+    def create_project(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        name: str,
+        path: str = "",
+    ) -> dict[str, Any]:
+        from codeagent.runtime.session_call import create_project
+
+        return create_project(caller, name=name, path=path)
+
+    def create_session(
+        self,
+        *,
+        caller: tuple[str, str, str],
+        project_id: str = "",
+        title: str = "",
+    ) -> dict[str, Any]:
+        from codeagent.runtime.session_call import create_session
+
+        return create_session(caller, project_id=project_id, title=title)
+
     async def call(
         self,
         *,

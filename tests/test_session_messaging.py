@@ -162,7 +162,10 @@ def test_session_tools_registered():
     from seed_tools import setup_builtin_tools
 
     reg, _exe = setup_builtin_tools()
-    for name in ("session_list", "session_message", "session_status", "session_cancel"):
+    for name in (
+        "session_list", "session_message", "session_status", "session_cancel",
+        "project_create", "session_create",
+    ):
         assert reg.exists(name), name
 
 
@@ -581,3 +584,101 @@ def test_list_sessions_filters_and_busy(sessions_by_project, stored_sessions):
 def test_get_status_by_session_idle(sessions_by_project):
     st = asyncio.run(sc.get_status(("default", "", "u1"), project_id="proj-a", session_id="s-a1"))
     assert st == {"status": "idle", "running": False, "active_call_id": None, "progress": None}
+
+
+# ── project_create / session_create ─────────────────────
+
+
+@pytest.mark.asyncio
+async def test_create_project_and_session_tools(monkeypatch, sessions_by_project):
+    import re
+    from pathlib import Path
+
+    import seed.core.llm_sess as ls
+    import seed.core.proj_reg as pr
+    from seed.core.agent_context import reset_active_chat_ctx, set_active_chat_ctx
+    from seed.integrations.session_bus import register_session_bus
+    from seed_tools import session_tools as st
+
+    created: dict = {}
+
+    def _fake_create(aid, name, path=""):
+        row = {"id": "proj-new", "name": name, "path": path,
+               "created_at": "t", "updated_at": "t"}
+        created["project"] = row
+        return row
+
+    persisted: list = []
+
+    def _fake_persist(sess, agent_id=None):
+        persisted.append((sess, agent_id))
+        return Path("/nonexistent/fake.json")
+
+    monkeypatch.setattr(pr, "create_project", _fake_create)
+    monkeypatch.setattr(ls, "persist_chat_session", _fake_persist)
+
+    bus = CodeAgentSessionBus(run_turn=_ok_turn())
+    register_session_bus(bus)
+    tok = set_active_chat_ctx("default", "proj-a", "s-a1")
+    try:
+        out = json.loads(await st.project_create("新项目", "/tmp/newproj"))
+        assert out["status"] == "ok"
+        assert out["project"]["name"] == "新项目"
+        assert out["project"]["path"] == "/tmp/newproj"
+        assert created["project"]["id"] == "proj-new"
+
+        out = json.loads(await st.session_create(project_id="proj-a", title="子任务"))
+        assert out["status"] == "ok"
+        assert out["project_id"] == "proj-a"
+        assert out["project_name"] == "项目A"
+        assert out["title"] == "子任务"
+        assert re.match(r"^[A-Za-z0-9_.:-]{1,128}$", out["session_id"])
+        sess, aid = persisted[-1]
+        assert aid == "default"
+        assert (sess.metadata or {}).get("display_title") == "子任务"
+        assert (sess.metadata or {}).get("project_id") == "proj-a"
+
+        # 不传 project_id → 默认调用方所在项目
+        out = json.loads(await st.session_create(title="默认归属"))
+        assert out["status"] == "ok" and out["project_id"] == "proj-a"
+
+        # 未分类
+        out = json.loads(await st.session_create(project_id="__unassigned__"))
+        assert out["status"] == "ok" and out["project_id"] == "__unassigned__"
+
+        # 项目不存在 → 拒绝
+        out = json.loads(await st.session_create(project_id="nope"))
+        assert out["status"] == "rejected" and out["error"] == "project_not_found"
+
+        # 空名 → 拒绝
+        out = json.loads(await st.project_create("   "))
+        assert out["status"] == "rejected" and out["error"] == "empty_name"
+
+        # 名太长 → 拒绝
+        out = json.loads(await st.project_create("x" * 200))
+        assert out["status"] == "rejected" and out["error"] == "name_too_long"
+    finally:
+        register_session_bus(None)
+        reset_active_chat_ctx(tok)
+
+
+@pytest.mark.asyncio
+async def test_create_tools_reject_without_ctx_or_bus(sessions_by_project):
+    from seed.core.agent_context import reset_active_chat_ctx, set_active_chat_ctx
+    from seed.integrations.session_bus import register_session_bus
+    from seed_tools import session_tools as st
+
+    out = json.loads(await st.project_create("x"))
+    assert out["status"] == "rejected" and out["error"] == "no_active_chat_ctx"
+    out = json.loads(await st.session_create())
+    assert out["status"] == "rejected" and out["error"] == "no_active_chat_ctx"
+
+    tok = set_active_chat_ctx("default", "proj-a", "s-a1")
+    try:
+        register_session_bus(None)
+        out = json.loads(await st.project_create("x"))
+        assert out["error"] == "session_bus_unavailable"
+        out = json.loads(await st.session_create())
+        assert out["error"] == "session_bus_unavailable"
+    finally:
+        reset_active_chat_ctx(tok)

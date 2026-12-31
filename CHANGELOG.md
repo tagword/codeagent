@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.21 (2026-12-31)
+
+### 自主新建项目与会话（project_create / session_create）
+
+`session_message` 过去只能指向已存在的 `(project_id, session_id)`，Agent 无法自己开新会话/新项目。现在补齐：
+
+- `project_create(name, path="")` → `seed.core.proj_reg.create_project`（非空、≤120 字校验）
+- `session_create(project_id="", title="")` → `uuid4().hex` 作 session_id，
+  落空会话文件（`load_or_create_chat_session` + `persist_chat_session`）并注册进项目 registry，
+  **立刻出现在 `session_list`**，随后即可 `session_message`
+
+### 后端
+
+- `codeagent/runtime/session_call.py`：新增 `create_project` / `create_session`
+  （校验：空名 → `empty_name`，超长 → `name_too_long`，项目不存在 → `project_not_found`）
+- `codeagent/runtime/session_bus.py`：`CodeAgentSessionBus.create_project` / `create_session` 适配
+- 依赖下限：`seed-kernel>=1.0.28`、`seed-toolbox[code]>=1.0.14`
+- 文档：`docs/session-messaging.md` §6.5
+
 ## 1.2.20 (2026-12-31)
 
 ### LLM preset 多能力（capabilities）

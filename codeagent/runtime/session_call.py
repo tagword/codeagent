@@ -257,6 +257,81 @@ def list_sessions(
     return {"sessions": out, "total": len(out)}
 
 
+# ── project_create / session_create ────────────────────
+
+MAX_PROJECT_NAME_CHARS = 120
+MAX_SESSION_TITLE_CHARS = 80
+
+
+def create_project(
+    caller: tuple[str, str, str],
+    *,
+    name: str,
+    path: str = "",
+) -> dict[str, Any]:
+    """新建项目（同一 agent 下），供 session_create / session_message 使用。"""
+    agent_id = (caller[0] if caller else "").strip() or "default"
+    nm = str(name or "").strip()
+    if not nm:
+        return {"status": "rejected", "error": "empty_name"}
+    if len(nm) > MAX_PROJECT_NAME_CHARS:
+        return {"status": "rejected", "error": "name_too_long", "detail": f"len={len(nm)} > {MAX_PROJECT_NAME_CHARS}"}
+    p = str(path or "").strip()
+    if p:
+        p = str(Path(p).expanduser())
+    try:
+        from seed.core.proj_reg import create_project as _create_project
+
+        row = _create_project(agent_id, nm, path=p)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("create_project failed")
+        return {"status": "error", "error": f"create_project_failed: {exc}"}
+    return {"status": "ok", "project": row}
+
+
+def create_session(
+    caller: tuple[str, str, str],
+    *,
+    project_id: str = "",
+    title: str = "",
+) -> dict[str, Any]:
+    """新建空会话并注册到项目（默认调用方所在项目；无则未分类）。"""
+    agent_id = (caller[0] if caller else "").strip() or "default"
+    caller_pid = normalize_session_project_id(caller[1] if len(caller) > 1 else "")
+    raw_pid = str(project_id or "").strip()
+    if raw_pid == UNASSIGNED:
+        pid = ""
+    elif raw_pid:
+        pid = normalize_session_project_id(raw_pid)
+    else:
+        pid = caller_pid
+    if pid and not _project_exists(agent_id, pid):
+        return {"status": "rejected", "error": "project_not_found", "project_id": pid}
+    ttl = str(title or "").strip()[:MAX_SESSION_TITLE_CHARS]
+    sid = uuid.uuid4().hex
+    try:
+        from seed.core.llm_sess import load_or_create_chat_session, persist_chat_session
+
+        sess = load_or_create_chat_session(sid, agent_id, pid or None)
+        md = sess.metadata if isinstance(sess.metadata, dict) else {}
+        if ttl:
+            md["display_title"] = ttl
+        sess.metadata = md
+        persist_chat_session(sess, agent_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("create_session failed")
+        return {"status": "error", "error": f"create_session_failed: {exc}"}
+    names = _project_names(agent_id)
+    return {
+        "status": "ok",
+        "agent_id": agent_id,
+        "project_id": pid or UNASSIGNED,
+        "project_name": names.get(pid or UNASSIGNED, "未分类" if not pid else ""),
+        "session_id": sid,
+        "title": ttl or "未命名对话",
+    }
+
+
 # ── 结果组装 ───────────────────────────────────────────
 
 
