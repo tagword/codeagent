@@ -156,3 +156,37 @@ def test_frontend_env_params_hidden_until_api_allows():
     assert "function hideModule()" in js
     assert "r.status === 404" in js
     assert "fs.hidden = false" in js
+
+
+def test_compact_debug_params_registered():
+    """压缩效果调试：A/B 开关默认 1（当前行为）+ 数值阈值可调。"""
+    expect = {
+        "CODEAGENT_CONTEXT_COMPACT_SAFE_UNITS": ("1", "bool"),
+        "CODEAGENT_CONTEXT_COMPACT_PIN_USER_TEXT": ("1", "bool"),
+        "CODEAGENT_CONTEXT_COMPACT_TIERED_BUDGET": ("1", "bool"),
+        "CODEAGENT_CONTEXT_COMPACT_PIN_MAX_CHARS": ("16000", "int"),
+        "CODEAGENT_CONTEXT_COMPACT_FORCE_RATIO": ("0.85", "str"),
+        "CODEAGENT_CONTEXT_COMPACT_EMERGENCY_RATIO": ("0.95", "str"),
+        "CODEAGENT_CONTEXT_COMPACT_ADAPTIVE_TRIGGER_FACTOR": ("1.5", "str"),
+        "CODEAGENT_CONTEXT_COMPACT_ADAPTIVE_TOOL_RATIO": ("0.75", "str"),
+        "CODEAGENT_CONTEXT_COMPACT_RECENT_TOKEN_BUDGET": ("20000", "int"),
+        "CODEAGENT_CONTEXT_COMPACT_FORCE_TOKEN_BUDGET": ("8000", "int"),
+        "CODEAGENT_CONTEXT_COMPACT_EMERGENCY_TOKEN_BUDGET": ("2000", "int"),
+        "CODEAGENT_CONTEXT_COMPACT_RECENT_MAX_CHARS": ("120000", "int"),
+        "SEED_CONTEXT_SUMMARIZER_MAX_INPUT": ("120000", "int"),
+    }
+    for key, (default, typ) in expect.items():
+        p = PARAMS_BY_KEY.get(key)
+        assert p is not None, key
+        assert (p.default, p.type) == (default, typ), key
+        assert p.group == "system"
+
+
+def test_compact_switch_coerce():
+    sw = PARAMS_BY_KEY["CODEAGENT_CONTEXT_COMPACT_SAFE_UNITS"]
+    assert coerce_value(sw, "0") == "0"
+    assert coerce_value(sw, "on") == "1"
+    num = PARAMS_BY_KEY["CODEAGENT_CONTEXT_COMPACT_PIN_MAX_CHARS"]
+    assert coerce_value(num, " 8000 ") == "8000"
+    ratio = PARAMS_BY_KEY["CODEAGENT_CONTEXT_COMPACT_FORCE_RATIO"]
+    assert coerce_value(ratio, "0.8") == "0.8"

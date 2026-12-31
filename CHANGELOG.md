@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.32 (2026-12-31)
+
+- **feat(compact)：压缩效果调试参数进配置页面板（系统与调试参数组）**
+  - 3 个 A/B 开关（默认 1 = 当前行为）：`CODEAGENT_CONTEXT_COMPACT_SAFE_UNITS` / `_PIN_USER_TEXT` / `_TIERED_BUDGET`
+  - 数值阈值：`_PIN_MAX_CHARS` / `_FORCE_RATIO` / `_EMERGENCY_RATIO` / `_ADAPTIVE_TRIGGER_FACTOR` / `_ADAPTIVE_TOOL_RATIO`
+  - 补登已有但面板缺失的 5 项：三档 `*_TOKEN_BUDGET`、`_RECENT_MAX_CHARS`、`SEED_CONTEXT_SUMMARIZER_MAX_INPUT`
+  - 依赖 `seed-kernel>=1.0.37`
+
 ## 1.2.31 (2026-12-31)
 
 - **chore(lint)：ruff 基线 8 → 0（无行为变更）**
