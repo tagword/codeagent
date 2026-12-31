@@ -22,8 +22,8 @@ LENGTH POLICY: The hard generation budget is {sum_max_tok} tokens, configured by
 End every summary with this section (required):
 
 ## Continuation pointers
-- Re-read: state.md ($AGENT_STATE), docs/task.md, docs/requirement.md (if present under project .codeagent/)
+- Re-read: project state (state_read / state_list), docs/task.md, docs/requirement.md (if present under project .codeagent/)
 - Active task / todo: … (id and status if known)
 - Do not redo: …
 - Blockers: …
-- After compact: update state.md with current progress before heavy tool use
+- After compact: update project state (state_write) with current progress before heavy tool use

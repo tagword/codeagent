@@ -85,6 +85,8 @@ class LLMWorker:
             inject_state_into_system(
                 api_msgs,
                 aid,
+                self.project_id or "",
+                sid,
             )
         if not isinstance(chat_sess.metadata, dict):
             chat_sess.metadata = {}

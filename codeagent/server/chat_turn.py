@@ -345,6 +345,8 @@ async def run_chat_turn(
                 inject_state_into_system,
                 api_msgs,
                 agent_id,
+                project_id or "",
+                session_id,
             )
             await asyncio.to_thread(
                 finalize_episodic_for_llm,
@@ -360,7 +362,7 @@ async def run_chat_turn(
             if not compact_result:
                 return
             persist_compact_summary(chat_sess.messages, compact_result)
-            inject_state_into_system(api_msgs, agent_id)
+            inject_state_into_system(api_msgs, agent_id, project_id or "", session_id)
 
         # ── WS 广播回调 ──
         main_loop = asyncio.get_event_loop()
@@ -649,6 +651,8 @@ async def run_chat_turn(
                             inject_state_into_system,
                             api_msgs,
                             agent_id,
+                            project_id or "",
+                            session_id,
                         )
                         await asyncio.to_thread(
                             finalize_episodic_for_llm,

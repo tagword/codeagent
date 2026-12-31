@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.25 (2026-12-31)
+
+### compact 后注入的状态改为「项目级」
+
+- `compact_state.inject_state_into_system(api_msgs, agent_id, project_id="", session_id="")`：
+  不再读 agent 级 `state.md`，改读 **项目级会话状态**
+  （`seed.core.project_state.compose_state_text` → 本会话分片 + 同项目其它会话摘要）
+- 本项目暂无状态时注入一行提示（用 `state_write` 记录、`state_read`/`state_list` 读），
+  而不是静默跳过
+- 调用点补传 `project_id` / `session_id`：`chat_turn.py`（3 处 compact 注入）、`llm_worker.py`
+- `compact_summarizer_prompt.md` 的 Continuation pointers 由 `state.md ($AGENT_STATE)` 改成项目状态
+  （`state_read` / `state_write`）
+- 依赖下限：`seed-kernel>=1.0.31`、`seed-toolbox[code]>=1.0.18`
+
 ## 1.2.24 (2026-12-31)
 
 ### 会话归档 + 调用完成通知
