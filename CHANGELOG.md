@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.26 (2026-12-31)
+
+- **compact 注入补回「项目内 agent 工作状态」这一层**：注入块同时含
+  - `## 当前项目状态`（项目共享：`projects-data/<pid>/state/`）
+  - `## 本 Agent 在该项目的工作状态（.codeagent/<agent_id>/state.md）`（各 agent 独立）
+  - 缺省时给提示行而非跳过
+- 两层设计：同项目多 agent 协作时，项目状态共享、agent 工作状态互不覆盖
+
 ## 1.2.25 (2026-12-31)
 
 ### compact 后注入的状态改为「项目级」

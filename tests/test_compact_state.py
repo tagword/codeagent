@@ -78,3 +78,27 @@ def test_inject_state_with_special_chars(monkeypatch):
     msgs = [{"role": "system", "content": "p"}]
     cs.inject_state_into_system(msgs, "copy1")
     assert "<<<STATE>>>" in msgs[0]["content"]
+
+
+def test_inject_includes_project_agent_work_state(monkeypatch, tmp_path):
+    """两层状态都注入：项目状态 + 项目内该 agent 的工作状态。"""
+    _patch_state(monkeypatch, "项目状态内容")
+    (tmp_path / ".codeagent" / "copy1").mkdir(parents=True)
+    (tmp_path / ".codeagent" / "copy1" / "state.md").write_text("agent 工作进度-42", encoding="utf-8")
+    monkeypatch.setattr("seed.core.proj_reg.resolve_project_path", lambda aid, pid: str(tmp_path))
+
+    msgs = [{"role": "system", "content": "提示"}]
+    cs.inject_state_into_system(msgs, "copy1", "p1", "s1")
+    content = msgs[0]["content"]
+    assert "项目状态内容" in content
+    assert "agent 工作进度-42" in content
+    assert ".codeagent/copy1/state.md" in content
+
+
+def test_inject_agent_state_hint_when_missing(monkeypatch, tmp_path):
+    _patch_state(monkeypatch, "项目状态内容")
+    monkeypatch.setattr("seed.core.proj_reg.resolve_project_path", lambda aid, pid: str(tmp_path))
+
+    msgs = [{"role": "system", "content": "提示"}]
+    cs.inject_state_into_system(msgs, "copy1", "p1", "s1")
+    assert cs.AGENT_STATE_HINT in msgs[0]["content"]
