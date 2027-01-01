@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.34 (2027-01-01)
+
+- **feat(webui)：TOTP 6 位动态码登录（长 token 之外的第二入口）**
+  - 新增 `codeagent/web/totp.py`：RFC 6238 纯 stdlib 实现（HMAC-SHA1 / 30s / 6 位 / ±1 步窗口 / `hmac.compare_digest`）
+  - secret 存 `config/totp.secret`（0600），环境变量 `CODEAGENT_WEBUI_TOTP_SECRET` 覆盖；未配置 → TOTP 关闭，不影响长 token 登录
+  - `POST /api/ui/auth` 保留 `{"token": ...}`，新增 `{"totp": "123456"}`（签发与 token 登录完全相同的 cookie）；`GET /api/ui/auth/status` 增 `totp_enabled`
+  - **失败限速（TOTP 可用性的前置条件）**：15 分钟内失败 5 次 → 锁 15 分钟，`429` + `Retry-After`，token / TOTP 两入口共用计数，成功即清零；同一 time step 的码只接受一次（重放防护）
+  - 登录页新增 6 位码入口（`one-time-code`，窄屏适配，未配置 TOTP 时隐藏）
+  - CLI：`codeagent webui-token totp-init [--force]` / `totp-show`（打印 `otpauth://` URI + secret；可选 extra `[totp]` = `qrcode` 渲染终端二维码）
+  - 安全加固：非 ASCII 数字 / 非 ASCII cookie / 非 ASCII webhook 签名头此前会让 `hmac.compare_digest` 抛 `TypeError`（500）——统一改为 ASCII 校验 + bytes 比较，走正常 401/False 路径并计入限速
+  - 文档：`docs/webui-totp-login.md`、`ARCHITECTURE.md` §7
+  - 测试：`tests/test_totp.py` + `tests/test_auth_routes.py` 等，全套 1095 passed / 1 skipped，ruff 干净
+
 ## 1.2.33 (2026-12-31)
 
 - **feat(env-params)：全局参数按类别分组展示**
