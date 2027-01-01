@@ -74,7 +74,8 @@ def normalize_code(raw: object) -> str:
     return "".join(str(raw or "").split())
 
 
-_ASCII_DIGITS_RE = re.compile(r"^[0-9]+$")
+# fullmatch 而非 match：`$` 允许末尾的换行（"1234\n" 会被 match 放行）
+_ASCII_DIGITS_RE = re.compile(r"[0-9]+")
 
 
 def is_ascii_digits(value: object) -> bool:
@@ -84,7 +85,7 @@ def is_ascii_digits(value: object) -> bool:
     上标 "¹²³"）的 isdigit() 同样返回 True，但 ``hmac.compare_digest`` 对含非 ASCII 的
     str **直接抛 TypeError** → 接口 500，且异常发生在限速记账之前（失败没被计数）。
     """
-    return isinstance(value, str) and bool(_ASCII_DIGITS_RE.match(value))
+    return isinstance(value, str) and bool(_ASCII_DIGITS_RE.fullmatch(value))
 
 
 # ── HOTP / TOTP ──────────────────────────────────────────
@@ -123,8 +124,9 @@ def _matched_step(
     if not key or len(code) != digits or not is_ascii_digits(code):
         return None
     step = time_step(now)
-    # bytes 比较：compare_digest 只对含非 ASCII 的 str 抛 TypeError，bytes 永不抛
-    code_bytes = code.encode("ascii", "replace")
+    # bytes 比较：compare_digest 只对含非 ASCII 的 str 抛 TypeError，bytes 永不抛。
+    # 上面已校验纯 ASCII 数字，此处严格 encode 不会失败
+    code_bytes = code.encode("ascii")
     for offset in range(-window, window + 1):
         candidate = step + offset
         if candidate < 0:

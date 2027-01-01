@@ -57,6 +57,13 @@ def test_webhook_missing_or_bad_sig_header(monkeypatch):
     assert _verify_webhook_signature(body, "md5=abc") is False  # 非 sha256=
 
 
+@pytest.mark.parametrize("sig", ["sha256=签名签名", "sha256=é" * 4, "sha256=sigñ"])
+def test_webhook_non_ascii_sig_header_rejected_without_raising(monkeypatch, sig):
+    """回归：请求头经 latin-1 解码可能含非 ASCII，str 版 compare_digest 会抛 TypeError。"""
+    monkeypatch.setenv("CODEAGENT_WEBHOOK_SECRET", "secret-1")
+    assert _verify_webhook_signature(b'hello', sig) is False
+
+
 # ---------- _listens_on_all_interfaces ----------
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "*", ""])
 def test_listens_all_interfaces_true(host):

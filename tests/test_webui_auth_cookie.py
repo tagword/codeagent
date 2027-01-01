@@ -40,6 +40,13 @@ def test_make_verify_roundtrip():
     assert not ai.verify_webui_cookie(TOKEN_A, None)
 
 
+def test_verify_cookie_non_ascii_returns_false_without_raising():
+    """回归：cookie 含非 ASCII 时 str 版 compare_digest 会抛 TypeError → 必须返回 False。"""
+    exp_s = str(int(time.time()) + 3600)
+    for bad in (f"{exp_s}.签名签名", f"{exp_s}.éé", f"{exp_s}.sig\u00e9", "签名.签名"):
+        assert ai.verify_webui_cookie(TOKEN_A, bad) is False
+
+
 def test_expired_cookie_rejected():
     exp = str(int(time.time()) - 10).encode()
     sig = ai.hmac.new(ai._cookie_signing_key(TOKEN_A), exp, ai.hashlib.sha256).hexdigest()

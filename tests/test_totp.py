@@ -83,6 +83,12 @@ def test_is_ascii_digits_accepts_ascii_only():
     assert totp.is_ascii_digits(123456) is False
 
 
+@pytest.mark.parametrize("value", ["1234\n", "123456\n", "\n123456", "12\n34"])
+def test_is_ascii_digits_rejects_trailing_newline(value):
+    """回归：``^[0-9]+$`` + re.match 会放行末尾换行（'1234\\n' 曾为 True）→ 改用 fullmatch。"""
+    assert totp.is_ascii_digits(value) is False
+
+
 @pytest.mark.parametrize("code", UNICODE_DIGIT_CODES)
 def test_replay_guard_rejects_unicode_digits_without_raising(code):
     g = totp.ReplayGuard()
