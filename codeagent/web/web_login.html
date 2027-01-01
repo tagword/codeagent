@@ -209,6 +209,41 @@
       background: var(--bg-subtle);
       color: var(--text-muted);
     }
+
+    /* 第二入口：验证器 6 位动态码 */
+    .login-or {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-3);
+      margin: var(--sp-6) 0 var(--sp-5);
+      font-size: 12px;
+      color: var(--text-subtle);
+    }
+    .login-or::before, .login-or::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    .login-input--code {
+      font-size: 20px;
+      letter-spacing: 0.22em;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      padding: 12px 14px;
+    }
+    .login-input:disabled { opacity: 0.65; }
+    .login-btn[disabled] {
+      opacity: 0.65;
+      cursor: default;
+      transform: none;
+    }
+    .login-btn[disabled]:hover { background: var(--accent); filter: none; }
+
+    @media (max-width: 420px) {
+      body { padding: var(--sp-4) var(--sp-3); }
+      .login-card { padding: var(--sp-6) var(--sp-4); }
+    }
   </style>
 </head>
 <body>
@@ -221,45 +256,137 @@
       </div>
     </div>
 
-    <span class="login-badge" aria-hidden="true">令牌登录</span>
-    <p class="login-lead">此 Web UI 已开启访问保护，请输入令牌后即可进入。</p>
+    <span class="login-badge" aria-hidden="true">身份验证</span>
+    <p class="login-lead">此 Web UI 已开启访问保护。请输入访问令牌，或使用验证器动态码进入。</p>
 
     <label class="login-label" for="t">访问令牌</label>
     <input id="t" class="login-input" type="password" autocomplete="current-password" placeholder="粘贴令牌" spellcheck="false"/>
     <button type="button" class="login-btn" id="go">进入工作台</button>
     <div id="err" class="login-err" role="alert"></div>
 
+    <section id="totp-section" hidden aria-labelledby="totp-label">
+      <div class="login-or" role="separator"><span>或</span></div>
+      <label class="login-label" id="totp-label" for="totp">验证器 6 位码</label>
+      <input id="totp" class="login-input login-input--code" type="text" inputmode="numeric"
+             autocomplete="one-time-code" maxlength="7" placeholder="123456" spellcheck="false"/>
+      <button type="button" class="login-btn" id="go-totp">用动态码进入</button>
+      <div id="totp-err" class="login-err" role="alert"></div>
+    </section>
+
     <p class="login-foot">
       本地生成：<code>codeagent webui-token init</code>
-      · 亦可设置 <code>CODEAGENT_WEBUI_TOKEN</code>
+      · 亦可设置 <code>CODEAGENT_WEBUI_TOKEN</code><br/>
+      验证器登录：<code>codeagent webui-token totp-init</code>
     </p>
   </main>
   <script>
-    document.getElementById('go').onclick = async () => {
-      const err = document.getElementById('err');
-      err.textContent = '';
-      const token = document.getElementById('t').value.trim();
-      if (!token) { err.textContent = '请输入令牌'; return; }
-      try {
-        const r = await fetch('/api/ui/auth', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ token })
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) { err.textContent = j.detail || r.statusText; return; }
-        if (j.ws_query_token) {
-          try { sessionStorage.setItem('oa_webui_ws_token', j.ws_query_token); } catch (_) {}
-        } else {
-          try { sessionStorage.removeItem('oa_webui_ws_token'); } catch (_) {}
-        }
-        location.href = '/';
-      } catch (e) {
-        err.textContent = String(e);
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const err = $('err');
+      const totpErr = $('totp-err');
+      let retryUntil = 0;
+      let retryTimer = null;
+
+      function fmtWait(sec) {
+        const s = Math.max(1, Math.ceil(sec));
+        return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒';
       }
-    };
-    document.getElementById('t').onkeydown = (e) => { if (e.key === 'Enter') document.getElementById('go').click(); };
+
+      // 429 锁定：倒计时提示，期间不发请求（服务端本来也会拒）
+      function showRetry(el, sec) {
+        retryUntil = Date.now() + sec * 1000;
+        if (retryTimer) clearInterval(retryTimer);
+        const tick = () => {
+          const left = Math.ceil((retryUntil - Date.now()) / 1000);
+          if (left <= 0) {
+            clearInterval(retryTimer);
+            retryTimer = null;
+            retryUntil = 0;
+            el.textContent = '';
+            return;
+          }
+          el.textContent = '尝试次数过多，请 ' + fmtWait(left) + ' 后重试';
+        };
+        tick();
+        retryTimer = setInterval(tick, 1000);
+      }
+
+      const DETAIL_TEXT = {
+        'invalid token': '令牌不正确，请检查后重试',
+        'invalid code': '动态码不正确或已过期，请重新输入',
+        'totp not configured': '验证器登录未启用'
+      };
+
+      async function submit(payload, errEl, btn, input) {
+        errEl.textContent = '';
+        if (retryUntil > Date.now()) {
+          showRetry(errEl, Math.ceil((retryUntil - Date.now()) / 1000));
+          return;
+        }
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '验证中…';
+        input.disabled = true;
+        try {
+          const r = await fetch('/api/ui/auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload)
+          });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok) {
+            if (j.ws_query_token) {
+              try { sessionStorage.setItem('oa_webui_ws_token', j.ws_query_token); } catch (_) {}
+            } else {
+              try { sessionStorage.removeItem('oa_webui_ws_token'); } catch (_) {}
+            }
+            location.href = '/';
+            return;
+          }
+          if (r.status === 429) {
+            showRetry(errEl, Number(j.retry_after || r.headers.get('Retry-After') || 60));
+            return;
+          }
+          errEl.textContent = DETAIL_TEXT[j.detail] || j.detail || r.statusText || '登录失败';
+        } catch (e) {
+          errEl.textContent = '网络异常，请检查连接后重试';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = label;
+          input.disabled = false;
+        }
+      }
+
+      const tokenInput = $('t');
+      const goBtn = $('go');
+      goBtn.onclick = () => {
+        const token = tokenInput.value.trim();
+        if (!token) { err.textContent = '请输入令牌'; return; }
+        submit({ token }, err, goBtn, tokenInput);
+      };
+      tokenInput.onkeydown = (e) => { if (e.key === 'Enter') goBtn.click(); };
+
+      const totpInput = $('totp');
+      const totpBtn = $('go-totp');
+      // 只留数字（允许粘贴 "123 456" 这种分组形式，最多 6 位）
+      totpInput.oninput = () => {
+        const digits = totpInput.value.replace(/\D/g, '').slice(0, 6);
+        if (totpInput.value !== digits) totpInput.value = digits;
+      };
+      totpBtn.onclick = () => {
+        const code = totpInput.value.replace(/\D/g, '');
+        if (code.length !== 6) { totpErr.textContent = '请输入 6 位动态码'; return; }
+        submit({ totp: code }, totpErr, totpBtn, totpInput);
+      };
+      totpInput.onkeydown = (e) => { if (e.key === 'Enter') totpBtn.click(); };
+
+      // TOTP 未配置时隐藏第二入口（token 登录照旧）
+      fetch('/api/ui/auth/status', { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (j && j.totp_enabled) $('totp-section').hidden = false; })
+        .catch(() => {});
+    })();
   </script>
 </body>
 </html>

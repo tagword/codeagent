@@ -190,7 +190,8 @@ def test_api_login_status_logout_flow():
     with TestClient(app) as c:
         # 初始未登录
         r = c.get("/auth/status")
-        assert r.json() == {"auth_required": True, "authenticated": False}
+        # totp_enabled：未配置 TOTP 时为 False（见 docs/webui-totp-login.md）
+        assert r.json() == {"auth_required": True, "authenticated": False, "totp_enabled": False}
 
         # 错误 token → 401
         r = c.post("/auth", json={"token": "wrong"})

@@ -362,6 +362,12 @@ def main():
     wt_sub.add_parser("init", help="Create token file if missing (fails if file already exists)")
     wt_sub.add_parser("reset", help="Write a new token (invalidates existing browser sessions)")
     wt_sub.add_parser("show", help="Print token from file (environment CODEAGENT_WEBUI_TOKEN is not printed)")
+    wt_totp_init = wt_sub.add_parser(
+        "totp-init",
+        help="Create TOTP secret (config/totp.secret, 0600) and print otpauth:// URI",
+    )
+    wt_totp_init.add_argument("--force", action="store_true", help="Overwrite an existing TOTP secret")
+    wt_sub.add_parser("totp-show", help="Print TOTP secret + otpauth:// URI (if a secret exists)")
 
     if len(sys.argv) < 2:
         parser.print_help()
@@ -873,6 +879,43 @@ def cmd_webui_token(args):
             return
         print(path)
         print(path.read_text(encoding="utf-8").strip())
+        return
+
+    if act == "totp-show":
+        from codeagent.web import totp as totp_svc
+
+        tpath = totp_svc.secret_file_path(root)
+        if tpath.is_file():
+            secret = tpath.read_text(encoding="utf-8").strip()
+            print(tpath)
+            print(f"Secret (save it): {secret}")
+            print(f"URI: {totp_svc.provisioning_uri(secret)}")
+            return
+        print(f"(no totp secret file) {tpath}")
+        if os.environ.get(totp_svc.ENV_SECRET, "").strip():
+            print(f"{totp_svc.ENV_SECRET} is set in the environment (value not shown).")
+        return
+
+    if act == "totp-init":
+        from codeagent.web import totp as totp_svc
+
+        tpath = totp_svc.secret_file_path(root)
+        force = bool(getattr(args, "force", False))
+        if tpath.exists() and not force:
+            print(f"Already exists: {tpath}")
+            print("Use: codeagent webui-token totp-init --force")
+            sys.exit(1)
+        secret = totp_svc.generate_secret()
+        totp_svc.save_secret(secret, root)
+        uri = totp_svc.provisioning_uri(secret)
+        print(f"Written: {tpath}")
+        print(f"Secret (save it): {secret}")
+        print(f"URI: {uri}")
+        qr = totp_svc.render_qr_ascii(uri)
+        if qr:
+            print(qr)
+        else:
+            print("(install the optional 'qrcode' package to also print a QR code)")
         return
 
     if act == "init":

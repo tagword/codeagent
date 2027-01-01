@@ -24,6 +24,8 @@ source .venv/bin/activate  # Linux/macOS
 pip install -e ".[dev,lint,yaml,vision]"
 ```
 
+可选 extras：`yaml`、`vision`、`totp`（`qrcode`，仅用于 `webui-token totp-init` 在终端渲染二维码，缺失时只打印 URI/secret）、`bundle`。
+
 ## 依赖关系
 
 CodeAgent 依赖以下核心包（三者均为私有仓库，通过 git+https 安装）：

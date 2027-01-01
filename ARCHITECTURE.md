@@ -189,6 +189,15 @@ Agent-to-Agent 通信，让外部 agent 通过标准协议调用本 agent。
 - 7 天 TTL + 半程滑动续期；HttpOnly + SameSite=Lax；Secure 由 `CODEAGENT_WEBUI_COOKIE_SECURE` 控制
 - 旧固定名 `ca_webui` 仅读 fallback，登录后清除，保证老用户平滑升级
 
+### 7. WebUI TOTP 登录（长 token 之外的第二入口）
+- 实现：`codeagent/web/totp.py`（纯 stdlib：RFC 6238 / HMAC-SHA1 / 30s 步长 / 6 位码 / ±1 步窗口 / `hmac.compare_digest`），不引入硬依赖
+- 接口：`POST /api/ui/auth` 保留 `{"token": "..."}`，新增 `{"totp": "123456"}`（等价语义：通过后签发的 cookie 与 token 登录完全一致，不另建 session 体系）；`GET /api/ui/auth/status` 返回 `totp_enabled`
+- secret 位置：`config/totp.secret`（0600，与 `webui.token` 同级）；环境变量 `CODEAGENT_WEBUI_TOTP_SECRET` 优先覆盖；两者都无 → TOTP **关闭**（`totp_enabled=false`，前端隐藏入口），不影响长 token 登录
+- 管理 CLI：`codeagent webui-token totp-init [--force]` / `totp-show`（打印 `otpauth://` URI 与 base32 secret；可选依赖 `qrcode` 有则渲染终端二维码，见 `pyproject.toml` 的 `[totp]` extra）
+- **失败限速是前置条件**（6 位码仅 10^6 空间）：内存滑窗，15 分钟内失败 5 次 → 锁 15 分钟；锁定期间 `/api/ui/auth` 的 token 与 TOTP 两种入口一律 `429` + `{"detail":"too many attempts","retry_after":<秒>}` + `Retry-After` 头；成功即清零；未配置 TOTP / 缺字段不计入失败，无效 code 计入；全局计数（单用户内网，不信任 `X-Forwarded-For`）
+- 重放防护：同一 time step 的码不重复接受
+- 详见 `docs/webui-totp-login.md`
+
 ## 数据流
 
 ```
