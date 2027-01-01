@@ -187,6 +187,20 @@ def test_wrong_code_401_then_five_failures_lockout(monkeypatch):
         assert c.get("/auth/status").json()["authenticated"] is False
 
 
+def test_unicode_digit_code_401_and_counted_toward_lockout(monkeypatch):
+    """回归：Unicode 数字曾触发 compare_digest TypeError → 500，且失败没进限速计数。"""
+    with _make_client(monkeypatch) as c:
+        for _ in range(totp_svc.MAX_FAILURES - 1):
+            r = c.post("/auth", json={"totp": "١٢٣٤٥٦"})
+            assert r.status_code == 401, r.text
+        # 第 5 次失败 → 429（说明 Unicode 数字被当成无效码正常记了一次失败）
+        r = c.post("/auth", json={"totp": "١٢٣٤٥٦"})
+        assert r.status_code == 429, r.text
+        assert r.json()["detail"] == "too many attempts"
+        assert "Retry-After" in r.headers
+        assert c.get("/auth/status").json()["authenticated"] is False
+
+
 def test_token_login_success_clears_failure_counter(monkeypatch):
     with _make_client(monkeypatch, totp_configured=False) as c:
         for _ in range(totp_svc.MAX_FAILURES - 1):

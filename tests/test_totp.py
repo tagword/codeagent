@@ -58,6 +58,45 @@ def test_normalize_code_accepts_grouped_digits():
     assert totp.normalize_code(123456) == "123456"
 
 
+# ---------- 非 ASCII 数字（回归：str.isdigit() 为 True → compare_digest 抛 TypeError → 500） ----------
+UNICODE_DIGIT_CODES = [
+    "١٢٣٤٥٦",   # 阿拉伯-印地数字
+    "１２３４５６",  # 全角数字
+    "¹²³⁴⁵⁶",   # 上标数字
+    "12٣456",   # 只混入一个非 ASCII 数字
+]
+
+
+@pytest.mark.parametrize("code", UNICODE_DIGIT_CODES)
+def test_verify_rejects_unicode_digits_without_raising(code):
+    assert code.isdigit()  # 这正是旧实现的漏判点：isdigit() 挡不住它们
+    assert totp.is_ascii_digits(code) is False
+    assert totp.verify_code(RFC_SECRET, code, now=1111111109) is False
+
+
+def test_is_ascii_digits_accepts_ascii_only():
+    assert totp.is_ascii_digits("123456") is True
+    assert totp.is_ascii_digits("0") is True
+    assert totp.is_ascii_digits("") is False
+    assert totp.is_ascii_digits("１２") is False
+    assert totp.is_ascii_digits("12 34") is False
+    assert totp.is_ascii_digits(123456) is False
+
+
+@pytest.mark.parametrize("code", UNICODE_DIGIT_CODES)
+def test_replay_guard_rejects_unicode_digits_without_raising(code):
+    g = totp.ReplayGuard()
+    now = 1111111110.0
+    assert g.verify(RFC_SECRET, code, now=now) is False
+    # 无效尝试不消耗 step：同一时刻的正确码随后仍可成功一次
+    assert g.verify(RFC_SECRET, totp.code_at(RFC_SECRET, now=now), now=now) is True
+
+
+def test_replay_guard_non_ascii_secret_does_not_raise():
+    g = totp.ReplayGuard()
+    assert g.verify("秘密不是-base32", "123456", now=1111111110.0) is False
+
+
 # ---------- 窗口 ±1 ----------
 def test_window_accepts_adjacent_steps():
     now = 1111111110.0

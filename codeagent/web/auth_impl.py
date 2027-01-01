@@ -94,7 +94,8 @@ def verify_webui_cookie(token: str, cookie_val: str | None) -> bool:
         expected = hmac.new(
             _cookie_signing_key(token), exp_s.encode("utf-8"), hashlib.sha256
         ).hexdigest()
-        return hmac.compare_digest(expected.lower(), sig.lower())
+        # 走 bytes 比较：cookie 值可能含非 ASCII，str 版 compare_digest 会抛 TypeError（此处会落到 except 但没必要）
+        return hmac.compare_digest(expected.lower().encode("ascii"), sig.lower().encode("utf-8"))
     except (ValueError, TypeError, OSError):
         return False
 

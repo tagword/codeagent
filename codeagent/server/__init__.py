@@ -428,7 +428,8 @@ def _verify_webhook_signature(body: bytes, sig: str | None) -> bool:
         logger.warning("webhook/in missing or malformed signature header")
         return False
     expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig[7:], expected):
+    # 走 bytes 比较：请求头经 latin-1 解码可能含非 ASCII 字符，str 版 compare_digest 会抛 TypeError
+    if not hmac.compare_digest(sig[7:].encode("utf-8"), expected.encode("ascii")):
         logger.warning("webhook/in signature mismatch")
         return False
     return True

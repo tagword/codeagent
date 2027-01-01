@@ -17,6 +17,7 @@ import hmac
 import io
 import math
 import os
+import re
 import secrets
 import struct
 import threading
@@ -65,8 +66,25 @@ def decode_secret(secret: str | None) -> bytes | None:
 
 
 def normalize_code(raw: object) -> str:
-    """验证器常按 3+3 分组显示（'123 456'），去掉所有空白后应剩 6 位数字。"""
+    """验证器常按 3+3 分组显示（'123 456'），去掉所有空白后应剩 6 位数字。
+
+    只做空白剥离，**不**做 Unicode 数字归一化：非 ASCII 数字（"١٢٣٤٥٦" / "１２３４５６"）
+    一律按无效码处理（见 ``is_ascii_digits``）。
+    """
     return "".join(str(raw or "").split())
+
+
+_ASCII_DIGITS_RE = re.compile(r"^[0-9]+$")
+
+
+def is_ascii_digits(value: object) -> bool:
+    """是否纯 ASCII 数字串。
+
+    为什么不能用 ``str.isdigit()``：Unicode 数字（阿拉伯-印地 "١٢٣٤٥٦"、全角 "１２３４５６"、
+    上标 "¹²³"）的 isdigit() 同样返回 True，但 ``hmac.compare_digest`` 对含非 ASCII 的
+    str **直接抛 TypeError** → 接口 500，且异常发生在限速记账之前（失败没被计数）。
+    """
+    return isinstance(value, str) and bool(_ASCII_DIGITS_RE.match(value))
 
 
 # ── HOTP / TOTP ──────────────────────────────────────────
@@ -99,16 +117,20 @@ def _matched_step(
 
     用 compare_digest 逐位比较；window 步的码都视为有效（容忍 ~90s 时钟漂移）。
     位数必须恰好等于 digits —— 否则「截短一位」的猜测会被当成命中。
+    必须是 ASCII 数字（见 ``is_ascii_digits``），比较统一走 bytes，compare_digest 不会抛错。
     """
     key = decode_secret(secret)
-    if not key or len(code) != digits or not code.isdigit():
+    if not key or len(code) != digits or not is_ascii_digits(code):
         return None
     step = time_step(now)
+    # bytes 比较：compare_digest 只对含非 ASCII 的 str 抛 TypeError，bytes 永不抛
+    code_bytes = code.encode("ascii", "replace")
     for offset in range(-window, window + 1):
         candidate = step + offset
         if candidate < 0:
             continue
-        if hmac.compare_digest(hotp_bytes(key, candidate, digits), code):
+        expected = hotp_bytes(key, candidate, digits).encode("ascii")
+        if hmac.compare_digest(expected, code_bytes):
             return candidate
     return None
 
@@ -170,7 +192,8 @@ class ReplayGuard:
         step = _matched_step(secret, normalize_code(code), now, window)
         if step is None:
             return False
-        fp = hashlib.sha256(normalize_secret(secret).encode("ascii")).hexdigest()[:16]
+        # utf-8 指纹：secret 含非 ASCII 时 encode("ascii") 会抛 UnicodeEncodeError
+        fp = hashlib.sha256(normalize_secret(secret).encode("utf-8", "replace")).hexdigest()[:16]
         with self._lock:
             if fp != self._secret_fp:
                 self._secret_fp = fp
