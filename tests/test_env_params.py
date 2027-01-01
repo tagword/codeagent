@@ -45,7 +45,7 @@ def test_params_payload_shape():
     out = params_payload({})
     assert len(out) == len(PARAMS)
     row = out[0]
-    for k in ("key", "group", "label", "desc", "default", "type", "restart", "value"):
+    for k in ("key", "group", "category", "label", "desc", "default", "type", "restart", "value"):
         assert k in row
     sec_rows = [r for r in out if r["type"] == "secret"]
     assert all(r["value"] in ("", MASK) for r in sec_rows)
@@ -190,3 +190,45 @@ def test_compact_switch_coerce():
     assert coerce_value(num, " 8000 ") == "8000"
     ratio = PARAMS_BY_KEY["CODEAGENT_CONTEXT_COMPACT_FORCE_RATIO"]
     assert coerce_value(ratio, "0.8") == "0.8"
+
+
+def test_registry_categories_valid():
+    """每个参数都属于同 group 下的某个 category，且每个 category 至少有一个参数。"""
+    from collections import Counter
+
+    from codeagent.core.env_params import CATEGORIES
+
+    cats = {c["id"]: c for c in CATEGORIES}
+    assert len(cats) == len(CATEGORIES), "category id 重复"
+    for c in CATEGORIES:
+        assert c["label"] and c["group"] in ("user", "system"), c
+    for p in PARAMS:
+        assert p.category in cats, p.key
+        assert cats[p.category]["group"] == p.group, p.key
+    used = Counter(p.category for p in PARAMS)
+    assert set(used) == set(cats), "存在空分类：" + str(set(cats) - set(used))
+
+
+def test_api_returns_categories(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.delenv("CODEAGENT_ENV_PARAMS_SHOW_ALL", raising=False)
+    root = tmp_path / "proj"
+    (root / "config").mkdir(parents=True)
+    (root / "config" / "env").write_text("CODEAGENT_ENV_PARAMS_SHOW_ALL=1\n", encoding="utf-8")
+    data = json.loads(_call_params_get(root).body.decode("utf-8"))
+    cats = {c["id"]: c for c in data["categories"]}
+    assert cats["chat"]["group"] == "user"
+    assert cats["compact-policy"]["group"] == "system"
+    assert {p["category"] for p in data["params"]} <= set(cats)
+
+
+def test_frontend_renders_category_sections():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "codeagent/web/static/01h-env-params.js").read_text(encoding="utf-8")
+    css = (root / "codeagent/web/static/18-env-params.css").read_text(encoding="utf-8")
+    assert "j.categories" in js
+    assert "env-params-cat" in js
+    assert "categoryBlock" in js
+    assert "cat.open = true" in js  # 搜索命中自动展开
+    assert ".env-params-cat" in css

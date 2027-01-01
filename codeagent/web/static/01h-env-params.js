@@ -4,6 +4,7 @@
  * 整个模块默认隐藏：只有 config/env 里 CODEAGENT_ENV_PARAMS_SHOW_ALL=1 时后端才放行
  * GET/POST /api/ui/env/params（否则 404），前端拿到 404 就保持 fieldset hidden 且不打扰用户。
  * 可见时默认只显示终端用户参数；打开右上角「显示全部参数」开关后才显示系统与调试参数（状态记 localStorage）。
+ * 每组内部再按注册表的 category 分小节（details 折叠）：user 组默认展开，system 组默认折叠，搜索命中时自动展开。
  * 只提交改动过的字段；secret 返回 MASK，未改动时原样回传会被后端忽略。 */
 (function initEnvParams() {
   var MASK = '******';
@@ -84,9 +85,43 @@
     return wrap;
   }
 
-  function render(listEl, params) {
+  function categoryBlock(cat, params, openByDefault) {
+    var sec = document.createElement('details');
+    sec.className = 'env-params-cat';
+    sec.dataset.category = cat.id || '';
+    sec.open = !!openByDefault;
+    var sum = document.createElement('summary');
+    sum.className = 'env-params-cat__title';
+    sum.textContent = (cat.label || cat.id) + ' · ' + params.length + ' 项';
+    sec.appendChild(sum);
+    if (cat.desc) {
+      var d = document.createElement('p');
+      d.className = 'env-params-cat__desc';
+      d.textContent = cat.desc;
+      sec.appendChild(d);
+    }
+    params.forEach(function (p) { sec.appendChild(inputFor(p)); });
+    return sec;
+  }
+
+  function render(listEl, params, cats, openByDefault) {
+    if (!listEl) return;
     listEl.innerHTML = '';
-    params.forEach(function (p) { listEl.appendChild(inputFor(p)); });
+    var byCat = {};
+    params.forEach(function (p) {
+      var cid = p.category || 'other';
+      (byCat[cid] = byCat[cid] || []).push(p);
+    });
+    var known = {};
+    (cats || []).forEach(function (c) {
+      if (!byCat[c.id]) return;
+      known[c.id] = true;
+      listEl.appendChild(categoryBlock(c, byCat[c.id], openByDefault));
+    });
+    Object.keys(byCat).forEach(function (cid) {
+      if (known[cid]) return;  // 注册表没登记的分类：兜底渲染
+      listEl.appendChild(categoryBlock({ id: cid, label: cid, desc: '' }, byCat[cid], openByDefault));
+    });
   }
 
   function renderStatus() {
@@ -109,6 +144,14 @@
       var hit = !groupHidden && (!q || row.dataset.search.indexOf(q) >= 0);
       row.style.display = hit ? '' : 'none';
       if (hit) visible++;
+    });
+    document.querySelectorAll('#envParamsBody .env-params-cat').forEach(function (cat) {
+      var any = false;
+      cat.querySelectorAll('.env-param-row').forEach(function (r) {
+        if (r.style.display !== 'none') any = true;
+      });
+      cat.style.display = any ? '' : 'none';
+      if (q && any) cat.open = true;  // 搜索命中时自动展开分类
     });
     if (q && state.loaded) {
       setStatus(visible ? '匹配 ' + visible + ' 项' : '没有匹配的参数', false);
@@ -142,8 +185,11 @@
       (j.groups || []).forEach(function (g) { groups[g.id] = g; });
       if (el('envParamsUserDesc')) el('envParamsUserDesc').textContent = (groups.user && groups.user.desc) || '';
       if (el('envParamsSystemDesc')) el('envParamsSystemDesc').textContent = (groups.system && groups.system.desc) || '';
-      render(el('envParamsUserList'), users);
-      render(el('envParamsSystemList'), systems);
+      var cats = Array.isArray(j.categories) ? j.categories : [];
+      render(el('envParamsUserList'), users,
+        cats.filter(function (c) { return c.group !== 'system'; }), true);
+      render(el('envParamsSystemList'), systems,
+        cats.filter(function (c) { return c.group === 'system'; }), false);
       state.loaded = true;
       syncShowAll();
       if (body) body.style.display = '';

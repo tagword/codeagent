@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.33 (2026-12-31)
+
+- **feat(env-params)：全局参数按类别分组展示**
+  - 注册表新增 `category` 字段 + `CATEGORIES` 分类表（user 组 9 类 / system 组 14 类），150 项参数全部归类
+  - 配置页面板每组内按类别渲染为可折叠 `details` 小节（标题带条目数 + 一句话说明）；user 组默认展开、system 组默认折叠，搜索命中自动展开
+  - `GET /api/ui/env/params` 增返回 `categories`；参数行增加 `category` 字段
+  - 补测试：分类合法性（无空分类 / 无跨组串类）+ 接口返回 + 前端渲染
+
 ## 1.2.32 (2026-12-31)
 
 - **feat(compact)：压缩效果调试参数进配置页面板（系统与调试参数组）**

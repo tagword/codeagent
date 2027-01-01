@@ -325,14 +325,18 @@ def build_envllm_routes(project_root: Path) -> list[Route]:
 
     async def api_env_params_get(_: Request) -> JSONResponse:
         """GET /api/ui/env/params — 注册表驱动的全部环境变量参数（secret 掩码）。"""
-        from codeagent.core.env_params import GROUPS, PARAMS, params_payload
+        from codeagent.core.env_params import CATEGORIES, GROUPS, PARAMS, params_payload
         from codeagent.server.webui_api_helpers import _env_view_from_specs
 
         if not _env_params_module_enabled():
             return _env_params_hidden_response()
         specs = [((p.key,), p.default) for p in PARAMS]
         values = _env_view_from_specs(project_root, specs)
-        return JSONResponse({"params": params_payload(values), "groups": GROUPS})
+        return JSONResponse({
+            "params": params_payload(values),
+            "groups": GROUPS,
+            "categories": CATEGORIES,
+        })
 
     async def api_env_params_post(request: Request) -> JSONResponse:
         """POST /api/ui/env/params — 批量保存（只接受注册表里的 key）。"""
